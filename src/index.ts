@@ -1,0 +1,286 @@
+import type { BotContact, Plugin } from "../pi-bot/sdk";
+import {
+  allowList,
+  incoming,
+  numberId,
+  outgoing,
+  type Permit,
+} from "./protocol";
+type Socket = { send(data: string): unknown; close(): void };
+type Pending = (err?: Error, data?: any) => void;
+
+export default {
+  setup(ctx) {
+    const { bot, mode, url, token, account, port, friends, groups } =
+      ctx.config;
+    const reverse = mode === "反向 WebSocket";
+    if (!bot || !/^[a-z][a-z0-9_-]{0,63}$/.test(bot))
+      throw Error("无效的 Bot ID");
+    const key = "self:" + bot;
+    let bound = ctx.get<string>(key) || account;
+    if (account && (numberId(account) !== account || account !== bound))
+      throw Error("请检查 QQ 号，切换账号时需更换 Bot ID");
+    if ((reverse && !token) || (token && /[^\x21-\x7e]/.test(token)))
+      throw Error("请设置有效的 Access Token");
+    if (!reverse) {
+      const u = new URL(url!);
+      if (
+        !["ws:", "wss:"].includes(u.protocol) ||
+        u.username ||
+        u.password ||
+        u.search ||
+        u.hash
+      )
+        throw Error("请填写 ws:// 或 wss:// 通用地址，令牌请单独配置");
+    } else if (!Number.isInteger(Number(port))) throw Error("端口必须是整数");
+    const friend = allowList(friends ?? ""),
+      group = allowList(groups ?? "");
+    const permit: Permit = (kind, id) =>
+      kind === "group" ? group(id) : friend(id);
+    let socket: Socket | undefined,
+      online = false,
+      name = "",
+      detail = reverse ? "等待反向连接" : "连接中";
+    const pending = new Map<string, Pending>(),
+      seen = new Set<string>();
+    let failures = 0,
+      retry: ReturnType<typeof setTimeout> | undefined;
+    function call(
+      action: string,
+      params: object,
+      signal: AbortSignal,
+    ): Promise<any> {
+      signal.throwIfAborted();
+      const ws = socket;
+      if (!ws || (!online && action !== "get_login_info"))
+        throw Error("OneBot 未连接");
+      if (pending.size >= 128) throw Error("OneBot 请求过多");
+      return new Promise((resolve, reject) => {
+        const echo = crypto.randomUUID();
+        const timer = setTimeout(
+          () => finish(Error("OneBot " + action + " 超时")),
+          10000,
+        );
+        function abort() {
+          finish(signal.reason ?? Error("操作已取消"));
+        }
+        function finish(err?: Error, data?: any) {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", abort);
+          pending.delete(echo);
+          if (err) reject(err);
+          else resolve(data);
+        }
+        pending.set(echo, finish);
+        signal.addEventListener("abort", abort, { once: true });
+        try {
+          ws.send(JSON.stringify({ action, params, echo }));
+        } catch {
+          finish(Error("OneBot 发送失败"));
+        }
+      });
+    }
+    const receive = ctx.bot(
+      bot,
+      async (msg, { signal }) => {
+        const { action, params } = outgoing(msg, permit);
+        const data = await call(action, params, signal);
+        const id = numberId(data?.message_id, true);
+        if (id) return { id };
+      },
+      {
+        status: () => ({ online, name: name || bound || "OneBot", detail }),
+        async contacts(signal) {
+          const entries = await Promise.all(
+            ["get_friend_list", "get_group_list"].map((action) =>
+              call(action, {}, signal),
+            ),
+          );
+          const result: BotContact[] = [];
+          for (const [index, rows] of entries.entries()) {
+            if (!Array.isArray(rows)) throw Error("联系人列表格式异常");
+            const kind = index ? "group" : "private";
+            for (const row of rows) {
+              const id = numberId(index ? row?.group_id : row?.user_id);
+              if (!id || !permit(kind, id) || (id === bound && !index))
+                continue;
+              const label = index ? row.group_name : row.remark || row.nickname;
+              result.push({
+                channel: kind + ":" + id,
+                name:
+                  typeof label === "string" && label ? label.slice(0, 120) : id,
+                kind,
+              });
+            }
+          }
+          return result;
+        },
+      },
+    );
+    function disconnected(ws: Socket, reason?: string) {
+      if (socket !== ws) return;
+      socket = undefined;
+      online = false;
+      for (const finish of pending.values()) finish(Error("OneBot 连接已断开"));
+      detail = reason ?? (reverse ? "等待反向连接" : "已断开，正在重连");
+      if (!reverse && !ctx.signal.aborted) {
+        retry = setTimeout(
+          connect,
+          Math.min(30000, 1000 * 2 ** Math.min(5, failures++)),
+        );
+      }
+    }
+    let backlog: any[] = [];
+    async function connected(ws: Socket, claimed?: string) {
+      if (ctx.signal.aborted || (socket && ws !== socket)) {
+        ws.close();
+        return;
+      }
+      socket = ws;
+      detail = "正在确认账号";
+      backlog = [];
+      try {
+        const data = await call("get_login_info", {}, ctx.signal);
+        if (socket !== ws || ctx.signal.aborted) return;
+        const self = numberId(data?.user_id);
+        if (
+          !self ||
+          (bound && self !== bound) ||
+          (claimed && claimed !== self)
+        ) {
+          disconnected(ws, "账号不匹配，请检查 Bot ID 和 QQ 号");
+          ws.close();
+          return;
+        }
+        bound = self;
+        ctx.set(key, self);
+        name =
+          typeof data.nickname === "string" && data.nickname
+            ? data.nickname.slice(0, 80) + " · " + self
+            : self;
+        online = true;
+        detail = "已连接";
+        failures = 0;
+        for (const item of backlog) deliver(item);
+        backlog = [];
+      } catch {
+        disconnected(ws, "获取账号失败，请检查地址和鉴权");
+        ws.close();
+      }
+    }
+    function deliver(data: any) {
+      const msg = incoming(data, bound!, permit);
+      if (!msg) return;
+      const key = msg.channel + "/" + msg.id;
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (seen.size > 4096) seen.delete(seen.values().next().value!);
+      void receive(msg).catch(() => {
+        if (!ctx.signal.aborted) console.warn("OneBot 消息处理失败");
+      });
+    }
+    function frame(ws: Socket, raw: unknown) {
+      if (
+        ws !== socket ||
+        ctx.signal.aborted ||
+        typeof raw !== "string" ||
+        raw.length > 2_000_000
+      )
+        return;
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (data?.post_type === "message") {
+        if (online) deliver(data);
+        else if (backlog.length < 64) backlog.push(data);
+      } else if (typeof data?.echo === "string" && !data.post_type) {
+        const ok = data.status === "ok" && data.retcode === 0;
+        pending.get(data.echo)?.(
+          ok
+            ? undefined
+            : Error(
+                "OneBot 调用失败（" +
+                  (Number(data.retcode) || "未知错误") +
+                  "）",
+              ),
+          data.data,
+        );
+      }
+    }
+    function connect() {
+      if (ctx.signal.aborted || socket) return;
+      const BunSocket = WebSocket as typeof WebSocket & {
+        new (url: string, options: Bun.WebSocketOptions): WebSocket;
+      };
+      const ws = new BunSocket(url!, {
+        headers: token ? { Authorization: "Bearer " + token } : {},
+      });
+      socket = ws;
+      const timeout = setTimeout(() => {
+        disconnected(ws);
+        ws.close();
+      }, 12000);
+      ws.onopen = () => {
+        clearTimeout(timeout);
+        void connected(ws);
+      };
+      ws.onmessage = (e) => frame(ws, e.data);
+      ws.onerror = () => {
+        clearTimeout(timeout);
+        disconnected(ws, "连接失败，请检查地址和鉴权");
+        ws.close();
+      };
+      ws.onclose = () => {
+        clearTimeout(timeout);
+        disconnected(ws);
+      };
+    }
+    ctx.dispose(() => {
+      clearTimeout(retry);
+      if (socket) {
+        const old = socket;
+        disconnected(old);
+        old.close();
+      }
+    });
+    if (reverse) {
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: Number(port),
+        fetch(req, server) {
+          const u = new URL(req.url),
+            claimed = req.headers.get("x-self-id"),
+            role = req.headers.get("x-client-role");
+          if (
+            u.pathname !== "/onebot" ||
+            req.headers.has("origin") ||
+            req.headers.get("authorization") !== "Bearer " + token ||
+            (role && role.toLowerCase() !== "universal") ||
+            (claimed && (!numberId(claimed) || (bound && claimed !== bound)))
+          )
+            return new Response(null, { status: 403 });
+          if (socket) return new Response(null, { status: 409 });
+          if (!server.upgrade(req, { data: { claimed: claimed ?? undefined } }))
+            return new Response(null, { status: 400 });
+        },
+        websocket: {
+          data: {} as { claimed?: string },
+          maxPayloadLength: 2_000_000,
+          open(ws) {
+            void connected(ws, ws.data.claimed);
+          },
+          message(ws, data) {
+            frame(ws, data);
+          },
+          close(ws) {
+            disconnected(ws);
+          },
+        },
+      });
+      ctx.dispose(() => server.stop(true));
+    } else connect();
+  },
+} satisfies Plugin;

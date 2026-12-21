@@ -1,0 +1,57 @@
+{
+  "api": 1,
+  "id": "pi-bot-onebot",
+  "version": "0.1.0",
+  "name": "OneBot v11",
+  "description": "通过正向或反向 WebSocket 连接 QQ，收发私聊与群聊消息。",
+  "settings": {
+    "bot": {
+      "label": "Bot ID",
+      "required": true,
+      "default": "onebot",
+      "description": "同一 ID 对应一个账号，切换账号时请修改。"
+    },
+    "account": {
+      "label": "机器人 QQ 号",
+      "description": "可留空，首次连接后会自动绑定当前账号。"
+    },
+    "mode": {
+      "label": "连接方式",
+      "type": "select",
+      "options": ["正向 WebSocket", "反向 WebSocket"]
+    },
+    "url": {
+      "label": "OneBot 通用 WebSocket 地址",
+      "default": "ws://127.0.0.1:3001/",
+      "when": {
+        "key": "mode",
+        "equals": "正向 WebSocket"
+      }
+    },
+    "port": {
+      "label": "本机监听端口（路径 /onebot）",
+      "type": "number",
+      "min": 1,
+      "max": 65535,
+      "default": 6700,
+      "when": {
+        "key": "mode",
+        "equals": "反向 WebSocket"
+      }
+    },
+    "token": {
+      "label": "Access Token",
+      "secret": true,
+      "bind": ["mode", "url", "port"],
+      "description": "反向连接必须填写。正向连接通过 Authorization 传递。"
+    },
+    "friends": {
+      "label": "私聊白名单",
+      "description": "允许的 QQ 号，用逗号分隔。留空允许所有私聊。"
+    },
+    "groups": {
+      "label": "群聊白名单",
+      "description": "允许的群号，用逗号分隔。留空允许所有群聊。"
+    }
+  }
+}

@@ -1,0 +1,345 @@
+/** API v1. Use type-only imports so your plugin ships as one ESM bundle. */
+export type Message = { role: "system" | "user" | "assistant"; content: string }
+export type WindowOptions = { maxMessages?: number; maxChars?: number }
+export type Generation = Omit<ModelRequest, "messages"> &
+  WindowOptions & { system?: string; signal?: AbortSignal }
+export interface Conversation {
+  history(options?: WindowOptions): Message[]
+  append(...messages: Message[]): Promise<void>
+  replace(messages: Message[]): Promise<void>
+  trim(options: WindowOptions): Promise<void>
+  clear(): Promise<void>
+  generate(text: string, options: Generation): Promise<string>
+  summarize(options: Generation & { keep?: number }): Promise<void>
+}
+export interface Memory {
+  open(key: string): Conversation
+  forMessage(message: Incoming, scope?: "user" | "channel"): Conversation
+  window(messages: Message[], options?: WindowOptions): Message[]
+}
+export type Selection = { skills?: string[]; tools?: string[] }
+export type Skill = { id: string; description: string }
+export type Tool = Skill & { inputSchema: Record<string, unknown> }
+export type Registered<T> = T & { owner: string; revision: string }
+export type Capabilities = { skills: Registered<Skill>[]; tools: Registered<Tool>[] }
+export type ToolResult = { text: string; isError?: boolean; details?: unknown }
+export type ToolCall = { id: string; name: string; arguments: Record<string, unknown> }
+export type StepRequest = ModelRequest & {
+  definitions: (Tool & { name: string })[]
+  previous?: { state: unknown; results: (ToolResult & { call: ToolCall })[] }
+}
+export type StepResult = { text: string; calls: ToolCall[]; state?: unknown }
+export type ContextDraft = {
+  origin: string
+  model: string
+  conversation?: string
+  messages: Message[]
+  skills: string[]
+  tools: string[]
+}
+export type ModelRequest = Selection & {
+  conversation?: string
+  model: string
+  messages: Message[]
+  options?: Record<string, unknown>
+  delta?: (text: string) => void
+}
+export type Address = { bot: string; channel: string; thread?: string }
+export type BotContact = Omit<Address, "bot"> & { name: string; kind?: "group" | "private" }
+export type BotStatus = { online?: boolean; name?: string; detail?: string; contacts: boolean }
+export type BotOptions = {
+  status?: () => Omit<BotStatus, "contacts">
+  contacts?: (signal: AbortSignal) => Maybe<BotContact[]>
+}
+export type BotSender = (message: Outgoing, meta: Meta) => Maybe<void | { id: string }>
+export type Incoming = Address & {
+  id: string
+  author: string
+  authorName?: string
+  channelName?: string
+  quote?: string
+  text: string
+  raw?: unknown
+}
+export type Outgoing = Address & { text: string; quote?: string }
+export type Received = Incoming & {
+  reply(text: string, options?: { quote?: boolean }): Promise<void>
+}
+export type LifecycleReason =
+  | "boot"
+  | "install"
+  | "update"
+  | "configure"
+  | "enable"
+  | "disable"
+  | "reload"
+  | "uninstall"
+  | "rollback"
+  | "shutdown"
+export type PluginEvent =
+  | "plugin.installed"
+  | "plugin.starting"
+  | "plugin.started"
+  | "plugin.stopping"
+  | "plugin.stopped"
+  | "plugin.updated"
+  | "plugin.configured"
+  | "plugin.reloaded"
+  | "plugin.uninstalled"
+  | "plugin.failed"
+export type LifecycleInfo = Readonly<{ id: string; version: string; reason: LifecycleReason }>
+type PluginEvents = Record<PluginEvent, [LifecycleInfo, void]>
+export interface Events extends PluginEvents {
+  "settings.changed": [
+    Readonly<{ id: string; operation: "update" | "reset"; revision: string }>,
+    void,
+  ]
+  "app.ready": [Readonly<{ running: readonly string[] }>, void]
+  "app.stopping": [Readonly<{ running: readonly string[] }>, void]
+  "bot.message": [Received, void]
+  "bot.send": [Outgoing, void]
+  "bot.sent": [Outgoing & { id?: string }, void]
+  "bot.status": [{ bot: string }, BotStatus]
+  "bot.contacts": [{ bot: string }, BotContact[]]
+  "model.generate": [ModelRequest, string]
+  "agent.run": [ModelRequest, string]
+  "model.step": [StepRequest, StepResult]
+  "context.prepare": [ContextDraft, Message[]]
+  "skill.read": [{ id: string }, string]
+  "tool.call": [
+    { id: string; arguments: Record<string, unknown>; revision?: string; callId?: string },
+    ToolResult,
+  ]
+  "tool.started": [{ id: string; callId: string }, void]
+  "tool.finished": [{ id: string; callId: string; isError: boolean }, void]
+  "chat.send": [ModelRequest & { conversation: string }, string]
+}
+export type Input<K extends string> = K extends keyof Events ? Events[K][0] : unknown
+export type Output<K extends string> = K extends keyof Events ? Events[K][1] : unknown
+export type Meta = { signal: AbortSignal; origin: string; id: string }
+export type Maybe<T> = T | Promise<T>
+export type Handler<K extends string> = (value: Input<K>, meta: Meta) => Maybe<Output<K>>
+export type Middleware<K extends string> = (
+  value: Input<K>,
+  next: (replacement?: Input<K>) => Promise<Output<K>>,
+  meta: Meta,
+) => Maybe<Output<K>>
+export type Field = {
+  label: string
+  description?: string
+  secret?: boolean
+  required?: boolean
+  type?: "text" | "textarea" | "number" | "boolean" | "select" | "object" | "array"
+  properties?: Settings
+  items?: Field
+  when?: { key: string; equals: string | number | boolean }
+  bind?: readonly string[]
+  placeholder?: string
+  presets?: Readonly<Record<string, Values>>
+  suggestions?: string
+  discover?: { action: string; depends: readonly string[] }
+  default?: string | number | boolean
+  min?: number
+  max?: number
+  options?: readonly string[]
+}
+export type Settings = Record<string, Field>
+export function defineSettings<const S extends Settings>(fields: S): S {
+  return fields
+}
+export type InferSettings<S extends Settings> = SettingValues<S>
+export type SettingData = string | number | boolean | SettingData[] | { [key: string]: SettingData }
+export type Values = Record<string, SettingData>
+export type FieldValue<F extends Field> = F extends {
+  type: "select"
+  options: readonly (infer V extends string)[]
+}
+  ? V
+  : F extends { type: "array"; items: infer I extends Field }
+    ? FieldValue<I>[]
+    : F extends { type: "object"; properties: infer P extends Settings }
+      ? SettingValues<P>
+      : F extends { type: "boolean" }
+        ? boolean
+        : F extends { type: "number" }
+          ? number
+          : string
+export type SettingValues<S extends Settings> = { readonly [K in keyof S]: FieldValue<S[K]> }
+export type Manifest = {
+  api: 1
+  id: string
+  name: string
+  version: string
+  description: string
+  /** relative paths mapped to lowercase SHA-256 digests, including plugin.js */
+  files: Record<string, string>
+  settings?: Settings
+  modelProvider?: "single" | "multi"
+}
+export type Extension = {
+  id: string
+  title: string
+  slot: "page" | "chat.header" | "chat.composer" | "chat.message" | "settings"
+}
+export type ScheduledJob = { id: string; name: string; at: number }
+export type TimerCallback = (signal: AbortSignal) => Maybe<void>
+export type JobHandler = (payload: unknown, signal: AbortSignal) => Maybe<void>
+export interface Scheduler {
+  after(delayMs: number, fn: TimerCallback): () => boolean
+  at(when: Date | number, fn: TimerCallback): () => boolean
+  register(name: string, fn: JobHandler): void
+  schedule(name: string, when: Date | number, payload?: unknown): string
+  list(): ScheduledJob[]
+  cancel(id: string): boolean
+}
+export type SettingsSnapshot = {
+  id: string
+  name: string
+  schema: Settings
+  values: Values
+  revision: string
+}
+export interface SettingsManager {
+  list(): SettingsSnapshot[]
+  get(id: string): SettingsSnapshot
+  update(id: string, changes: Values, revision?: string): Promise<void>
+  reset(id: string, revision?: string): Promise<void>
+}
+export type Thread = { id: string; title: string; updated: number }
+export type Turn = Message & {
+  id: string
+  model: string
+  status: "complete" | "pending" | "stopped" | "error"
+  created: number
+}
+export type ChatOptions = Selection & {
+  conversation?: string
+  model?: string
+  signal?: AbortSignal
+  started?: () => void
+  delta?: (text: string) => void
+}
+export type Reply = { conversation: string; turn: Turn }
+export interface ChatManager {
+  list(): Thread[]
+  history(id: string): Turn[]
+  rename(id: string, title: string): void
+  delete(id: string): void
+  stop(id: string): void
+  send(text: string, options?: ChatOptions): Promise<Reply>
+  retry(id: string, options?: ChatOptions): Promise<Reply>
+}
+type AsyncMethods<S> = {
+  [K in keyof S]: S[K] extends (...args: infer A) => infer R
+    ? (...args: A) => Promise<Awaited<R>>
+    : never
+}
+export type Snapshot = {
+  plugins: PluginInfo[]
+  models: string[]
+  threads: Thread[]
+  preferences: InferSettings<typeof import("./settings").appSchema>
+}
+/** The same asynchronous contract is available in-process and over a transport. */
+export interface Client {
+  watchPlugins(onChange: () => void, signal: AbortSignal): Promise<void>
+  capabilities(): Promise<Capabilities>
+  state(): Promise<Snapshot>
+  models(): Promise<string[]>
+  readonly plugins: AsyncMethods<PluginManager>
+  readonly settings: AsyncMethods<SettingsManager>
+  readonly chat: AsyncMethods<ChatManager>
+  call<T = unknown>(plugin: string, action: string, payload?: unknown): Promise<T>
+}
+export interface Context {
+  readonly client: Client
+  readonly chat: ChatManager
+  call<T = unknown>(plugin: string, action: string, payload?: unknown): Promise<T>
+  readonly scheduler: Scheduler
+  readonly settings: SettingsManager & {
+    register<const S extends Settings>(
+      schema: S,
+      validate?: (values: SettingValues<S>) => void,
+    ): SettingValues<S>
+  }
+  readonly values: Readonly<Values>
+  readonly memory: Memory
+  readonly plugins: PluginManager
+  readonly id: string
+  readonly signal: AbortSignal
+  readonly config: Readonly<Record<string, string>>
+  readonly dataPath: string
+  get<T>(key: string): T | undefined
+  set(key: string, value: unknown): void
+  on<K extends string>(event: K, fn: (data: Input<K>, meta: Meta) => Maybe<void>): void
+  handle<K extends string>(event: K, fn: Handler<K>, accepts?: (data: Input<K>) => boolean): void
+  use<K extends string>(event: K, fn: Middleware<K>, priority?: number): void
+  emit<K extends string>(event: K, data: Input<K>, signal?: AbortSignal): Promise<void>
+  request<K extends string>(event: K, data: Input<K>, signal?: AbortSignal): Promise<Output<K>>
+  models(): string[]
+  provider(
+    name: string,
+    models: string[],
+    generate: Handler<"model.generate">,
+    step?: Handler<"model.step">,
+  ): void
+  tool(
+    tool: Tool,
+    execute: (args: Record<string, unknown>, meta: Meta & { callId: string }) => Maybe<ToolResult>,
+  ): void
+  skill(skill: Skill, read: (signal: AbortSignal) => Maybe<string>): void
+  context(
+    transform: (draft: ContextDraft, meta: Meta) => Maybe<void | Message[]>,
+    priority?: number,
+  ): void
+  bot(id: string, send: BotSender, options?: BotOptions): (message: Omit<Incoming, "bot">) => Promise<void>
+  ui(extension: Extension): void
+  action(name: string, fn: (body: unknown, signal: AbortSignal) => Maybe<unknown>): void
+  dispose(fn: () => Maybe<void>): void
+}
+export type PluginInfo = {
+  development?: { authorized: boolean; updatedAt?: number }
+  manifest: Manifest
+  source?: string
+  enabled: boolean
+  running: boolean
+  error?: string
+  revision?: string
+  settingsRevision: string
+  values: Values
+  configured: string[]
+  extensions: Extension[]
+  providers: string[]
+  bots: string[]
+}
+export type DevelopmentKey = { id: string; token: string }
+export type DevelopmentBuild = { manifest: Manifest; files: Record<string, Uint8Array> }
+export type SyncResult = { id: string; digest: string; running: boolean }
+export interface PluginManager {
+  develop(name: string): Promise<DevelopmentKey>
+  rotateToken(id: string): Promise<DevelopmentKey>
+  revokeToken(id: string): Promise<void>
+  push(token: string, build: DevelopmentBuild): Promise<SyncResult>
+  list(): PluginInfo[]
+  preview(url: string): Promise<{ manifest: Manifest; digest: string }>
+  install(url: string, digest?: string): Promise<void>
+  update(id: string, url?: string, digest?: string): Promise<void>
+  enable(id: string): Promise<void>
+  disable(id: string): Promise<void>
+  reload(id: string): Promise<void>
+  configure(id: string, values: Values): Promise<void>
+  uninstall(id: string): Promise<void>
+}
+export interface Plugin {
+  setup?(ctx: Context): Maybe<void>
+  mount?(root: HTMLElement, extension: Extension, api: BrowserAPI): void | (() => void)
+}
+export interface BrowserAPI {
+  readonly client: Client
+  settings?: { get(key: string): SettingData; set(key: string, value: SettingData): void }
+  asset(path: string): string
+  call<T>(action: string, payload?: unknown): Promise<T>
+  conversation?: string
+  message?: Message
+  insert(text: string): void
+}
