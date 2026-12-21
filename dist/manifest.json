@@ -1,9 +1,9 @@
 {
   "api": 1,
   "id": "pi-bot-onebot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "name": "OneBot v11",
-  "description": "通过正向或反向 WebSocket 连接 QQ，收发私聊与群聊消息。",
+  "description": "通过正向或反向 WebSocket 连接 QQ，收发图文、语音、视频、文件、表情与群聊 @。",
   "settings": {
     "bot": {
       "label": "Bot ID",
@@ -59,10 +59,14 @@
     "groups": {
       "label": "群聊白名单",
       "description": "允许的群号，用逗号分隔。留空允许所有群聊。"
+    },
+    "mediaRoot": {
+      "label": "共享媒体目录（可选）",
+      "description": "仅当本机 OneBot 的获取媒体接口返回文件路径时填写。只允许使用专门的媒体目录绝对路径，留空禁止读取磁盘。"
     }
   },
   "files": {
-    "plugin.js": "d9c3a2ca7dc600f57e5c87810e0ace4934a7f7c73d422b107cef365a608a46a8",
+    "plugin.js": "95871821fcb527e8e73a405f4b3baae7df5f3efc2b7b780fd78e60a5acb51299",
     "assets/tip.txt": "b43220c9667cd95d62b0b21c63c07d60ba1a66a1a578dc964c4bf1cabc41138b"
   }
 }

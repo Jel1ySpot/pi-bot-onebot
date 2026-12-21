@@ -48,7 +48,44 @@ await ctx.request("bot.send", {
 })
 ```
 
-入站支持消息段数组及 CQ 码字符串，保留发送者、群名（若提供）和引用 ID。图片、文件、语音等显示文字占位，完整平台事件在 `msg.raw`。忽略机器人自己的消息，按频道和消息 ID 对最近 4096 条消息去重。出站发送纯文本和可选引用，文本中的 CQ 代码按字面发送。当前不支持富媒体发送、平台历史回补及 OneBot 12。
+## 消息段与可用范围
+
+0.2.0 配合包含 `src/segments.ts` 的新版 Pi Bot 使用。入站接受消息段数组及 CQ 码字符串。`msg.segments` 保留顺序和类型，`msg.text` 提供可读摘要，原始事件在 `msg.raw`。出站普通文本按字面发送。按频道和消息 ID 对最近 4096 条去重，忽略机器人本人的消息。不回补平台历史。
+
+```ts
+import { h } from "./pi-bot/sdk"
+
+ctx.on("bot.message", async msg => {
+  if (msg.text !== "/收到") return
+  await msg.reply([h.text("收到 "), h.face("14")], { quote: true })
+})
+await ctx.request("bot.send", {
+  bot: "onebot", channel: "group:123456",
+  ...h.message([h.at("123"), h.text(" 集合啦"), h.image("https://example.org/map.png")]),
+})
+```
+
+[OneBot v11 消息段规范](https://github.com/botuniverse/onebot-11/blob/master/message/segment.md) 中的类型按协议方向处理。平台端是否执行操作取决于具体实现和账号权限。
+
+| 类型 | 消息中心与适配器行为 |
+| --- | --- |
+| `text`、`face`、`at`、`reply` | 文字、QQ 表情 ID、群成员搜索或输入 ID、全体成员及引用。表情图标是近似预览，发送的是平台 ID |
+| `image`、`record`、`video` | 图片或闪照、普通或变声语音、短视频。语音与视频单独发送。支持粘贴图片和最长 60 秒的浏览器录音 |
+| `rps`、`dice`、`poke`、`shake` | 猜拳、骰子、指定类型与 ID 的戳一戳、窗口抖动。窗口抖动仅发送 |
+| `anonymous` | 在群消息开头添加匿名段，再输入正文。ignore 默认 0，避免匿名失败后自动实名发送 |
+| `share`、`contact`、`location` | 链接、好友或群名片、经纬度位置 |
+| `music` | 按平台与 ID 分享歌曲，或填写自定义音乐参数。标准只定义发送 |
+| `forward`、`node` | 收到合并转发后点击展开，按需调用 get_forward_msg，最多显示 100 个节点。发送时添加一至多个节点，再通过 send_group_forward_msg 或 send_private_forward_msg 发送。节点可引用原消息 ID，也可提供发送者及纯文本或通用段数组。不能将 forward ID 作为普通消息直接发送 |
+| `xml`、`json` | 通过“更多消息”填写卡片数据，收到的内容只按文本展示 |
+| 文件扩展 | 识别 file 段、群文件和离线文件通知。单独发送文件时使用 upload_group_file / upload_private_file，要求服务端支持 Base64 上传。文件和合并转发发送 API 属于实现扩展 |
+
+“更多消息”表单由适配器声明。业务插件可以用 `h.custom("onebot:dice")`、`h.custom("onebot:location", { lat: "30", lon: "120" })` 等创建消息段。`onebot:node-custom` 和 `onebot:music-custom` 表示自定义转发节点和自定义音乐。未识别的入站扩展尽量保留为命名空间消息段，发送只允许适配器实现的类型。
+
+### 媒体与本机目录
+
+每条消息的内嵌附件合计上限 8 MiB。上传数据发送为 `base64://`。远程图片、语音、视频和文件由用户点击加载。适配器尝试获取 HTTPS 链接或 Base64 数据。语音通过 get_record 请求 MP3，浏览器录音编码与平台支持不匹配时可直接上传音频。链接和平台资源 ID 可能过期，参见 [NapCat 资源说明](https://napneko.github.io/onebot/napcat)。
+
+如果平台获取媒体接口只返回本地路径，可以在「共享媒体目录」填写专门的缓存目录绝对路径，需要宿主能读到同一目录。默认不读磁盘。仅处理取件 API 返回且真实路径位于该目录下的普通文件，请勿指定主目录、应用数据目录或包含凭据的目录。
 
 ## 检查与打包
 
