@@ -2,6 +2,16 @@
 
 独立的 Bun + TypeScript 适配器，插件 ID 为 `pi-bot-onebot`，默认 Bot ID 为 `onebot`。提供单账号正向和反向 Universal WebSocket 连接。配合支持 `bot.contacts`、`bot.status`、`bot.sent` 的 Pi Bot 和内置「消息中心」使用。收发消息不依赖聊天页面或模型。
 
+## 直接安装
+
+在 [Pi Bot](https://github.com/Jel1ySpot/pi-bot) 打开「插件 → 安装插件 → GitHub 安装」，粘贴下面的清单链接，预览后安装。配置连接参数并启用，再打开「消息中心」。
+
+```text
+https://raw.githubusercontent.com/Jel1ySpot/pi-bot-onebot/main/dist/manifest.json
+```
+
+上面的链接跟踪 main 分支。仓库根目录的 manifest.json 是构建输入，安装请使用 dist 下带文件摘要的清单。如果已安装同 ID 的开发插件，请使用独立数据目录测试正式版本，避免丢失原配置。
+
 ## 本地调试
 
 1. 在 Pi Bot 的「插件 → 安装插件 → 开发调试」中创建 **pi-bot-onebot**。本仓库已经是完整模板，无需再次运行 npm create。
