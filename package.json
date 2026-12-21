@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node dev.mjs",
+    "dev": "bun --no-env-file dev.mjs",
     "check": "tsc --noEmit",
-    "build": "npm run check && vite build"
+    "build": "bun run check && bun --no-env-file --bun vite build"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",

@@ -6,7 +6,7 @@
 
 1. 在 Pi Bot 的「插件 → 安装插件 → 开发调试」中创建 **pi-bot-onebot**。本仓库已经是完整模板，无需再次运行 npm create。
 2. 把弹窗里的两行配置写到仓库根目录的 `.env.local`，确认使用的是当前宿主地址。这里的 `PI_BOT_TOKEN` 只用于开发包上传。
-3. 使用 Bun 安装依赖，在有 Node.js 22.12+ 的 WSL 终端启动 Vite 同步。
+3. 在 WSL 中用 Bun 1.5 或更新版本安装依赖并启动 Vite 同步。
 
 ```bash
 bun install --frozen-lockfile
