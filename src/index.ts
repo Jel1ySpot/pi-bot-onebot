@@ -1,3 +1,6 @@
+import { forms } from "./special";
+import { forwarded } from "./protocol";
+import { faces, destination, resolveMedia } from "./protocol";
 import type { BotContact, Plugin } from "../pi-bot/sdk";
 import {
   allowList,
@@ -89,7 +92,63 @@ export default {
         if (id) return { id };
       },
       {
-        status: () => ({ online, name: name || bound || "OneBot", detail }),
+        status: () => ({
+          online,
+          name: name || bound || "OneBot",
+          detail,
+          faces,
+          forms,
+          mediaOptions: { image: { flash: "闪照" }, audio: { magic: "变声" } },
+          segments: [
+            "text",
+            "image",
+            "audio",
+            "file",
+            "video",
+            "face",
+            "at",
+            "custom",
+          ],
+          standalone: ["audio", "file", "video"],
+        }),
+        async expand(part, address, signal) {
+          destination(address.channel, permit);
+          if (part.kind !== "onebot:forward" || !part.data.id)
+            throw Error("无法展开此消息");
+          return forwarded(
+            await call("get_forward_msg", { id: part.data.id }, signal),
+          );
+        },
+        async members(address, signal) {
+          const { kind, target } = destination(address.channel, permit);
+          if (kind !== "group") return [];
+          const members = await call(
+            "get_group_member_list",
+            { group_id: target },
+            signal,
+          );
+          if (!Array.isArray(members)) throw Error("无法获取群成员");
+          return members.flatMap((m) => {
+            const id = numberId(m?.user_id),
+              name = m?.card || m?.nickname;
+            return id
+              ? [
+                  {
+                    id,
+                    name: typeof name === "string" ? name.slice(0, 120) : id,
+                  },
+                ]
+              : [];
+          });
+        },
+        async media(part, address, signal) {
+          destination(address.channel, permit);
+          return resolveMedia(
+            part,
+            (action, params) => call(action, params, signal),
+            ctx.config.mediaRoot,
+          );
+        },
         async contacts(signal) {
           const entries = await Promise.all(
             ["get_friend_list", "get_group_list"].map((action) =>
@@ -184,7 +243,7 @@ export default {
         ws !== socket ||
         ctx.signal.aborted ||
         typeof raw !== "string" ||
-        raw.length > 2_000_000
+        raw.length > 12_582_912
       )
         return;
       let data;
@@ -193,9 +252,9 @@ export default {
       } catch {
         return;
       }
-      if (data?.post_type === "message") {
+      if (data?.post_type === "message" || data?.post_type === "notice") {
         if (online) deliver(data);
-        else if (backlog.length < 64) backlog.push(data);
+        else if (backlog.length < 16 && raw.length < 524288) backlog.push(data);
       } else if (typeof data?.echo === "string" && !data.post_type) {
         const ok = data.status === "ok" && data.retcode === 0;
         pending.get(data.echo)?.(
@@ -268,7 +327,7 @@ export default {
         },
         websocket: {
           data: {} as { claimed?: string },
-          maxPayloadLength: 2_000_000,
+          maxPayloadLength: 12_582_912,
           open(ws) {
             void connected(ws, ws.data.claimed);
           },
