@@ -9,8 +9,32 @@ import type {
   ExpandedMessage,
 } from "./segments"
 export * from "./segments"
+import { isMedia, message as richMessage } from "./segments"
 /** API v1. */
-export type Message = { role: "system" | "user" | "assistant"; content: string }
+export type Message = {
+  role: "system" | "user" | "assistant"
+  content: string
+  segments?: Segment[]
+  /** Completed exchanges immediately preceding this message, in managed contexts. */
+  toolRounds?: ToolRound[]
+  /** Only used while resolving platform references, removed before inference. */
+  source?: Address
+}
+export type ChatInput =
+  string | readonly Segment[] | ({ text: string; segments?: readonly Segment[] } & Partial<Address>)
+/** Pick only the model-facing fields, even when the input is a Received event. */
+export function userMessage(input: ChatInput): Message {
+  if (typeof input === "string") return { role: "user", content: input }
+  if (!input || typeof input !== "object") throw Error("无效的消息输入")
+  const event = "text" in input ? input : undefined
+  if (event && event.segments === undefined && typeof event.text === "string")
+    return { role: "user", content: event.text }
+  const { segments, text } = richMessage(event ? event.segments! : (input as readonly Segment[]))
+  const result: Message = { role: "user", content: text, segments }
+  if (event?.bot && event.channel && segments.some((p) => isMedia(p) && p.ref))
+    result.source = { bot: event.bot, channel: event.channel, thread: event.thread }
+  return result
+}
 export type WindowOptions = { maxMessages?: number; maxChars?: number }
 export type Generation = Omit<ModelRequest, "messages"> &
   WindowOptions & { system?: string; signal?: AbortSignal }
@@ -20,7 +44,7 @@ export interface Conversation {
   replace(messages: Message[]): Promise<void>
   trim(options: WindowOptions): Promise<void>
   clear(): Promise<void>
-  generate(text: string, options: Generation): Promise<string>
+  generate(input: ChatInput, options: Generation): Promise<string>
   summarize(options: Generation & { keep?: number }): Promise<void>
 }
 export interface Memory {
@@ -28,31 +52,119 @@ export interface Memory {
   forMessage(message: Incoming, scope?: "user" | "channel"): Conversation
   window(messages: Message[], options?: WindowOptions): Message[]
 }
-export type Selection = { skills?: string[]; tools?: string[] }
+/** Lists contain the IDs of the plugins registering middleware. An empty allow list blocks all. */
+export type MiddlewareFilter = { allow?: readonly string[]; deny?: readonly string[] }
+export type MiddlewarePolicy =
+  | boolean
+  | (MiddlewareFilter & {
+      events?: Readonly<Record<string, boolean | MiddlewareFilter>>
+    })
+export type DispatchOptions = { signal?: AbortSignal; middleware?: MiddlewarePolicy }
+export type Selection = { skills?: string[]; tools?: string[]; middleware?: MiddlewarePolicy }
 export type Skill = { id: string; description: string }
 export type Tool = Skill & { inputSchema: Record<string, unknown> }
 export type Registered<T> = T & { owner: string; revision: string }
 export type Capabilities = { skills: Registered<Skill>[]; tools: Registered<Tool>[] }
 export type ToolResult = { text: string; isError?: boolean; details?: unknown }
 export type ToolCall = { id: string; name: string; arguments: Record<string, unknown> }
-export type StepRequest = ModelRequest & {
-  definitions: (Tool & { name: string })[]
-  previous?: { state: unknown; results: (ToolResult & { call: ToolCall })[] }
+export type CallResult = ToolResult & { call: ToolCall; toolId?: string }
+export type ToolRound = { model: string; text: string; results: CallResult[]; after?: number }
+/** A checkpoint between tool batches, never an in-flight tool execution. */
+export type AgentCheckpoint = {
+  history: ToolRound[]
+  pins: { id: string; name: string; revision: string }[]
+  maxCalls: number
+  state?: unknown
 }
-export type StepResult = { text: string; calls: ToolCall[]; state?: unknown }
-export type ContextDraft = {
-  origin: string
+/** Provider options for a single model request, also available to round hooks. */
+export type ModelOptions = Record<string, unknown> & {
+  /** Chat Completions wire format. Use { type: "json_object" } and ask for JSON in the prompt. */
+  response_format?: { type: string; [key: string]: unknown }
+}
+export type ContextConfig = Selection & {
   model: string
   conversation?: string
+  messages?: Message[]
+  options?: ModelOptions
+}
+export type ContextOverrides = Partial<Omit<ContextConfig, "messages">>
+export type ContextInvocation = ContextOverrides & {
+  signal?: AbortSignal
+  delta?: (text: string) => void
+  /** Receives an independent branch after each completed tool batch, before the next model round. */
+  onCheckpoint?: (branch: ModelContext) => Maybe<void>
+}
+export type ContextSnapshot = ContextConfig & {
+  version: 1
+  messages: Message[]
+  agent?: AgentCheckpoint
+}
+export interface ModelContext {
+  readonly messages: Message[]
+  readonly model: string
+  history(options?: WindowOptions): Message[]
+  system(content: string): this
+  user(input: ChatInput): this
+  assistant(content: string): this
+  append(...messages: Message[]): this
+  replace(messages: Message[]): this
+  clear(): this
+  trim(options: WindowOptions): this
+  summarize(options?: ContextInvocation & { keep?: number; system?: string }): Promise<void>
+  fork(overrides?: ContextOverrides): ModelContext
+  snapshot(): ContextSnapshot
+  restore(snapshot: ContextSnapshot): this
+  save(name: string): void
+  generate(input?: ChatInput, options?: ContextInvocation): Promise<string>
+  run(input?: ChatInput, options?: ContextInvocation): Promise<string>
+}
+export interface ContextManager {
+  create(config: ContextConfig): ModelContext
+  restore(snapshot: ContextSnapshot): ModelContext
+  load(name: string): ModelContext | undefined
+  list(): string[]
+  delete(name: string): void
+}
+export type StepRequest = ModelRequest & {
+  definitions: (Tool & { name: string })[]
+  previous?: { state: unknown; results: CallResult[] }
+  /** Portable exchanges, including the last completed round, without provider-private state. */
+  history?: ToolRound[]
+}
+export type StepResult = { text: string; calls: ToolCall[]; state?: unknown }
+export type RoundDraft = {
+  readonly origin: string
+  readonly round: number
+  readonly results: readonly CallResult[]
+  model: string
+  readonly conversation?: string
   messages: Message[]
   skills: string[]
   tools: string[]
+  options: ModelOptions
 }
+export type ContextDraft = RoundDraft & {
+  system(content: string): void
+  /** Isolated branch owned by this hook's plugin. Middleware defaults to false. */
+  fork(overrides?: ContextOverrides): ModelContext
+}
+export type SelectionPatch = string[] | { add?: string[]; remove?: string[] }
+export type ContextPatch = {
+  messages?: Message[]
+  model?: string
+  options?: ModelOptions
+  skills?: SelectionPatch
+  tools?: SelectionPatch
+}
+export type ContextTransform = (
+  draft: ContextDraft,
+  meta: Meta,
+) => Maybe<void | Message[] | ContextPatch>
 export type ModelRequest = Selection & {
   conversation?: string
   model: string
   messages: Message[]
-  options?: Record<string, unknown>
+  options?: ModelOptions
   delta?: (text: string) => void
 }
 export type Address = { bot: string; channel: string; thread?: string }
@@ -74,6 +186,7 @@ export type BotOptions = {
   status?: () => Omit<BotStatus, "contacts">
   contacts?: (signal: AbortSignal) => Maybe<BotContact[]>
   members?: (address: Address, signal: AbortSignal) => Maybe<Member[]>
+  /** Resolve a platform reference to media data. Stickers require an image source. */
   media?: (part: MediaSegment, address: Address, signal: AbortSignal) => Maybe<string>
   expand?: (part: CustomSegment, address: Address, signal: AbortSignal) => Maybe<ExpandedMessage[]>
 }
@@ -122,6 +235,7 @@ export interface Events extends PluginEvents {
     void,
   ]
   "app.ready": [Readonly<{ running: readonly string[] }>, void]
+  /** Also emitted before a host update restarts the executable. Persist volatile state here. */
   "app.stopping": [Readonly<{ running: readonly string[] }>, void]
   "bot.message": [Received, void]
   "bot.send": [Outgoing, void]
@@ -132,9 +246,13 @@ export interface Events extends PluginEvents {
   "bot.expand": [Address & { part: CustomSegment }, ExpandedMessage[]]
   "bot.media": [Address & { part: MediaSegment }, string]
   "model.generate": [ModelRequest, string]
-  "agent.run": [ModelRequest, string]
+  "agent.run": [
+    ModelRequest | (Omit<ModelRequest, "messages"> & { input: ChatInput; messages?: Message[] }),
+    string,
+  ]
   "model.step": [StepRequest, StepResult]
-  "context.prepare": [ContextDraft, Message[]]
+  "model.prepare": [RoundDraft, RoundDraft]
+  "context.prepare": [RoundDraft, Message[]]
   "skill.read": [{ id: string }, string]
   "tool.call": [
     { id: string; arguments: Record<string, unknown>; revision?: string; callId?: string },
@@ -154,6 +272,28 @@ export type Middleware<K extends string> = (
   next: (replacement?: Input<K>) => Promise<Output<K>>,
   meta: Meta,
 ) => Maybe<Output<K>>
+/** A named Bus endpoint bound to the registering plugin's lifetime and identity. */
+export interface PluginEventChannel<T, R = void> {
+  readonly name: string
+  on(fn: (value: T, meta: Meta) => Maybe<void>): void
+  emit(value: T, options?: AbortSignal | DispatchOptions): Promise<void>
+  /** Ready owners with at least one on() listener for this event. */
+  subscribers(): string[]
+  /** Only restrict the final on() listeners. Middleware still wraps the dispatch. */
+  emitTo(plugin: string, value: T, options?: AbortSignal | DispatchOptions): Promise<void>
+  handle(fn: (value: T, meta: Meta) => Maybe<R>, accepts?: (value: T) => boolean): void
+  request(value: T, options?: AbortSignal | DispatchOptions): Promise<R>
+  use(
+    fn: (value: T, next: (replacement?: T) => Promise<R>, meta: Meta) => Maybe<R>,
+    priority?: number,
+  ): void
+}
+export interface EventRegistry {
+  /** Types are local declarations. Participants agree on the payload and result by name. */
+  register<T = unknown, R = void>(name: string): PluginEventChannel<T, R>
+  /** Names explicitly registered by ready plugins on this Runtime. */
+  list(): string[]
+}
 export type Field = {
   label: string
   description?: string
@@ -201,12 +341,27 @@ export type Manifest = {
   name: string
   version: string
   description: string
-  /** relative paths mapped to lowercase SHA-256 digests, including plugin.cjs or legacy plugin.js */
+  /** Optional image in files, e.g. "assets/icon.svg". */
+  icon?: string
+  /** Relative paths to lowercase SHA-256 digests. Bundles have one entry: plugin.cjs or legacy plugin.js (ESM). */
   files: Record<string, string>
   settings?: Settings
   modelProvider?: "single" | "multi"
 }
+export function pluginEntry(manifest: Manifest) {
+  return Object.hasOwn(manifest.files, "plugin.cjs") ? "plugin.cjs" : "plugin.js"
+}
+/** Also check persisted manifests installed before icon validation was introduced. */
+export function pluginIcon({ icon, files }: Manifest) {
+  if (
+    typeof icon === "string" &&
+    /^assets\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:svg|png|jpe?g|webp|gif)$/i.test(icon) &&
+    Object.hasOwn(files, icon)
+  )
+    return icon
+}
 export type Extension = {
+  position?: "before" | "after"
   id: string
   title: string
   slot: "page" | "chat.header" | "chat.composer" | "chat.message" | "settings"
@@ -256,7 +411,7 @@ export interface ChatManager {
   rename(id: string, title: string): void
   delete(id: string): void
   stop(id: string): void
-  send(text: string, options?: ChatOptions): Promise<Reply>
+  send(input: ChatInput, options?: ChatOptions): Promise<Reply>
   retry(id: string, options?: ChatOptions): Promise<Reply>
 }
 type AsyncMethods<S> = {
@@ -268,7 +423,41 @@ export type Snapshot = {
   plugins: PluginInfo[]
   models: string[]
   threads: Thread[]
-  preferences: InferSettings<typeof import("./settings").appSchema>
+  preferences: Omit<InferSettings<typeof import("./settings").appSchema>, "proxy">
+}
+export const logLevels = ["debug", "info", "warn", "error"] as const
+export type LogLevel = (typeof logLevels)[number]
+export type Logger = { readonly [K in LogLevel]: (message: string) => void }
+export type LogEntry = {
+  time: number
+  level: LogLevel
+  source: string
+  message: string
+}
+/** webui/logs accepts { limit?: number } (1–1000). Only the active file, newest first. */
+export type HostLogs = {
+  entries: LogEntry[]
+  settings: InferSettings<typeof import("./settings").appSchema>["logging"]
+  failure?: string
+}
+/** webui/monitor via Client.call. CPU and memory are host percentages, sizes are bytes. */
+export type HostMonitor = {
+  version: string
+  runtime: string
+  platform: string
+  uptime: number // seconds
+  cores: number
+  total: number
+  rss: number
+  heap: number
+  samples: { time: number; cpu: number | null; memory: number }[]
+}
+/** Built-in webui actions via Client.call. Only the standalone WebUI host can install updates. */
+export type HostUpdate = {
+  current: string
+  phase: "idle" | "downloading" | "restarting" | "failed"
+  error?: string
+  release?: { version: string; digest: string; size: number; tag: string }
 }
 /** The same asynchronous contract is available in-process and over a transport. */
 export interface Client {
@@ -281,8 +470,18 @@ export interface Client {
   readonly chat: AsyncMethods<ChatManager>
   call<T = unknown>(plugin: string, action: string, payload?: unknown): Promise<T>
 }
+export type WebMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+/** request.signal tracks the transport. The client and signal also stop on plugin unload. */
+export type WebHandler = (request: Request, client: Client, signal: AbortSignal) => Maybe<Response>
 export interface Context {
+  /** Scoped to this plugin instance. Never include credentials or private message content. */
+  readonly log: Logger
+  readonly events: EventRegistry
   readonly client: Client
+  /** Server-side HTTP requests using this runtime's current proxy. Pass the caller's signal. */
+  readonly fetch: typeof globalThis.fetch
+  /** Current proxy URL including credentials, or undefined for direct access. Never log or expose it. */
+  readonly proxyUrl: string | undefined
   readonly chat: ChatManager
   call<T = unknown>(plugin: string, action: string, payload?: unknown): Promise<T>
   readonly scheduler: Scheduler
@@ -294,6 +493,7 @@ export interface Context {
   }
   readonly values: Readonly<Values>
   readonly memory: Memory
+  readonly contexts: ContextManager
   readonly plugins: PluginManager
   readonly id: string
   readonly signal: AbortSignal
@@ -304,8 +504,18 @@ export interface Context {
   on<K extends string>(event: K, fn: (data: Input<K>, meta: Meta) => Maybe<void>): void
   handle<K extends string>(event: K, fn: Handler<K>, accepts?: (data: Input<K>) => boolean): void
   use<K extends string>(event: K, fn: Middleware<K>, priority?: number): void
-  emit<K extends string>(event: K, data: Input<K>, signal?: AbortSignal): Promise<void>
-  request<K extends string>(event: K, data: Input<K>, signal?: AbortSignal): Promise<Output<K>>
+  /** Default for outbound events in this plugin instance. Nested calls cannot relax inherited limits. */
+  setMiddlewarePolicy(policy: MiddlewarePolicy): void
+  emit<K extends string>(
+    event: K,
+    data: Input<K>,
+    options?: AbortSignal | DispatchOptions,
+  ): Promise<void>
+  request<K extends string>(
+    event: K,
+    data: Input<K>,
+    options?: AbortSignal | DispatchOptions,
+  ): Promise<Output<K>>
   models(): string[]
   provider(
     name: string,
@@ -318,17 +528,19 @@ export interface Context {
     execute: (args: Record<string, unknown>, meta: Meta & { callId: string }) => Maybe<ToolResult>,
   ): void
   skill(skill: Skill, read: (signal: AbortSignal) => Maybe<string>): void
-  context(
-    transform: (draft: ContextDraft, meta: Meta) => Maybe<void | Message[]>,
-    priority?: number,
-  ): void
+  /** Every model round, before Skill instructions are loaded. */
+  beforeModel(transform: ContextTransform, priority?: number): void
+  /** Every model round, after Skill injection. Message-array returns remain supported. */
+  context(transform: ContextTransform, priority?: number): void
   bot(
     id: string,
     send: BotSender,
     options?: BotOptions,
   ): (message: Omit<Incoming, "bot">) => Promise<void>
   ui(extension: Extension): void
+  route(method: WebMethod, path: string, handler: WebHandler): void
   action(name: string, fn: (body: unknown, signal: AbortSignal) => Maybe<unknown>): void
+  /** Runs in reverse registration order before the host removes the CJS entry from its cache and parent. */
   dispose(fn: () => Maybe<void>): void
 }
 export type PluginInfo = {
@@ -349,7 +561,26 @@ export type PluginInfo = {
 export type DevelopmentKey = { id: string; token: string }
 export type DevelopmentBuild = { manifest: Manifest; files: Record<string, Uint8Array> }
 export type SyncResult = { id: string; digest: string; running: boolean }
+export type MarketListing = {
+  id: string
+  source: string
+  name: string
+  description: string
+  tags: string[]
+}
+export type MarketEntry = MarketListing & {
+  status: "available" | "installed" | "update" | "newer" | "conflict" | "unavailable"
+  installedVersion?: string
+  latest?: { version: string; digest: string }
+  error?: string
+}
+export type Marketplace = {
+  entries: MarketEntry[]
+  index: "github" | "cached" | "bundled"
+  checkedAt: number
+}
 export interface PluginManager {
+  marketplace(options?: { query?: string; refresh?: boolean }): Promise<Marketplace>
   develop(name: string): Promise<DevelopmentKey>
   rotateToken(id: string): Promise<DevelopmentKey>
   revokeToken(id: string): Promise<void>
@@ -365,6 +596,7 @@ export interface PluginManager {
   uninstall(id: string): Promise<void>
 }
 export interface Plugin {
+  /** Runs in the NanoJS host. Use the SDK and Web APIs for portable plugins. */
   setup?(ctx: Context): Maybe<void>
   mount?(root: HTMLElement, extension: Extension, api: BrowserAPI): void | (() => void)
 }
