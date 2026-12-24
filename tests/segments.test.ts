@@ -62,6 +62,44 @@ test("mixed CQ and array messages retain ordering and map to OneBot segments", (
     )?.text,
   ).toBe("[语音]@全体成员");
 });
+test("faceType 6 is a sticker in arrays and CQ, independent of ordinary face IDs", () => {
+  const sticker = { type: "face", data: { id: "14", faceType: 6 } };
+  for (const message of [
+    [sticker, { type: "face", data: { id: 14, faceType: 1 } }],
+    "[CQ:face,id=14,faceType=6][CQ:face,id=14]",
+    "[CQ:face,id=14,face_type=6][CQ:face,id=14]",
+    [
+      { type: "face", data: { id: 14, raw: { faceType: 6 } } },
+      { type: "face", data: { id: 14 } },
+    ],
+  ]) {
+    const m = incoming({ ...msg, message }, "7", allow)!;
+    expect(m.segments).toEqual([h.sticker("14"), h.face("14", "微笑", "🙂")]);
+    expect(m.text).toBe("[贴纸 14][微笑]");
+    expect(outgoing({ ...bot, ...m }, allow).params.message).toEqual([
+      sticker,
+      { type: "face", data: { id: "14" } },
+    ]);
+  }
+  expect(
+    incoming(
+      {
+        ...msg,
+        message: [
+          {
+            type: "face",
+            data: { faceType: 6, faceId: "pack-42", name: "挥手" },
+          },
+        ],
+      },
+      "7",
+      allow,
+    )?.segments,
+  ).toEqual([h.sticker("pack-42", "挥手")]);
+  expect(() =>
+    outgoing({ ...bot, ...h.message([h.sticker("a,b")]) }, allow),
+  ).toThrow("贴纸");
+});
 test("standalone audio, file, video and membership checks", () => {
   const audio = h.audio("data:audio/wav;base64,YWJj");
   expect(

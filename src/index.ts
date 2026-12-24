@@ -106,6 +106,7 @@ export default {
             "file",
             "video",
             "face",
+            "sticker",
             "at",
             "custom",
           ],

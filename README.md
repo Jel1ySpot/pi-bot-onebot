@@ -69,6 +69,7 @@ await ctx.request("bot.send", {
 
 | 类型 | 消息中心与适配器行为 |
 | --- | --- |
+| `sticker` | `h.sticker("42")` 对应 `{ type: "face", data: { id: "42", faceType: 6 } }`。接收数组和 CQ 码中的数字或字符串 `6`。发送需要 OneBot 实现支持该扩展 |
 | `text`、`face`、`at`、`reply` | 文字、QQ 表情 ID、群成员搜索或输入 ID、全体成员及引用。表情图标是近似预览，发送的是平台 ID |
 | `image`、`record`、`video` | 图片或闪照、普通或变声语音、短视频。语音与视频单独发送。支持粘贴图片和最长 60 秒的浏览器录音 |
 | `rps`、`dice`、`poke`、`shake` | 猜拳、骰子、指定类型与 ID 的戳一戳、窗口抖动。窗口抖动仅发送 |

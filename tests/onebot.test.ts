@@ -147,6 +147,7 @@ test("forward WS auth, dedupe, contacts, ACK, failure, cancellation, reconnect a
       () => !!bot.options.status!().online && bot.received.length === 1,
     );
     expect(authorization).toBe("Bearer test-local");
+    expect(bot.options.status!().segments).toContain("sticker");
     expect(
       (await bot.options.contacts!(bot.signal)).map((c) => c.name),
     ).toEqual(["小雨", "群"]);

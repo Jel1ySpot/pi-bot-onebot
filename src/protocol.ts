@@ -75,6 +75,7 @@ export const faces: Face[] = [
   ["76", "赞", "👍"],
   ["79", "握手", "🤝"],
 ].map(([id, name, emoji]) => ({ id: id!, name, emoji }));
+const stickerId = /^[\w.-]{1,128}$/;
 const mediaKinds = new Map<string, MediaKind>([
   ["record", "audio"],
   ["image", "image"],
@@ -181,6 +182,20 @@ export function incoming(
     else if (s.type === "at") {
       const who = d.qq === "all" ? "all" : numberId(d.qq);
       parts.push(who ? h.at(who, clean(d.name)) : h.text("@用户"));
+    } else if (
+      s.type === "face" &&
+      [6, "6"].includes(d.faceType ?? d.face_type ?? d.raw?.faceType)
+    ) {
+      const id = d.id ?? d.faceId;
+      const valid =
+        typeof id === "string"
+          ? stickerId.test(id)
+          : Number.isSafeInteger(id) && id >= 0;
+      parts.push(
+        valid
+          ? h.sticker(String(id), clean(d.name ?? d.text))
+          : h.text("[贴纸]"),
+      );
     } else if (s.type === "face") {
       const id = numberId(d.id, true);
       const face = faces.find((f) => f.id === id);
@@ -297,6 +312,10 @@ export function outgoing(
         if (kind !== "group" || !(part.id === "all" || numberId(part.id)))
           throw Error("请在群聊中选择有效的 @ 对象");
         message.push({ type: "at", data: { qq: part.id } });
+        break;
+      case "sticker":
+        if (!stickerId.test(part.id)) throw Error("无效的贴纸 ID");
+        message.push({ type: "face", data: { id: part.id, faceType: 6 } });
         break;
       case "face":
         if (!/^\d{1,8}$/.test(part.id)) throw Error("表情 ID 必须是数字");

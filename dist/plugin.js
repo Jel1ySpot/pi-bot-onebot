@@ -7,6 +7,7 @@ function a(e) {
 		case "text": return e.text;
 		case "at": return "@" + (e.id === "all" ? "全体成员" : e.name || e.id);
 		case "face": return "[" + (e.name || "表情 " + e.id) + "]";
+		case "sticker": return "[贴纸 " + (e.name || e.id) + "]";
 		case "file": return "[文件" + (e.name ? " " + e.name : "") + "]";
 		case "audio": return "[语音]";
 		case "image": return "[图片]";
@@ -69,18 +70,18 @@ function l(e) {
 				expandable: e.expandable === !0
 			};
 		}
-		if (a === "at" || a === "face") {
+		if (a === "at" || a === "face" || a === "sticker") {
 			let t = o(e.id, 128, !0);
 			if (!t.trim()) throw Error("无效的消息段 ID");
-			return a === "at" ? {
-				type: a,
-				id: t,
-				name: l
-			} : {
+			return a === "face" ? {
 				type: a,
 				id: t,
 				name: l,
 				emoji: o(e.emoji, 32)
+			} : {
+				type: a,
+				id: t,
+				name: l
 			};
 		}
 		if (!i(e)) throw Error("未知的消息段类型");
@@ -120,6 +121,11 @@ var u = {
 		id: e,
 		name: t,
 		emoji: n
+	}),
+	sticker: (e, t) => ({
+		type: "sticker",
+		id: e,
+		name: t
 	}),
 	image: (e, t) => ({
 		type: "image",
@@ -410,13 +416,13 @@ var D = [
 	id: e,
 	name: t,
 	emoji: n
-})), O = /* @__PURE__ */ new Map([
+})), O = /^[\w.-]{1,128}$/, k = /* @__PURE__ */ new Map([
 	["record", "audio"],
 	["image", "image"],
 	["file", "file"],
 	["video", "video"]
-]), k = (e, t = 200) => typeof e == "string" && e.replace(/[\x00-\x1f\x7f]/g, "").slice(0, t) || void 0;
-function A(e, t) {
+]), A = (e, t = 200) => typeof e == "string" && e.replace(/[\x00-\x1f\x7f]/g, "").slice(0, t) || void 0;
+function j(e, t) {
 	if (typeof e == "string") {
 		e.startsWith("base64://") && (e = "data:" + {
 			image: "image/jpeg",
@@ -429,8 +435,8 @@ function A(e, t) {
 		} catch {}
 	}
 }
-function j(e, t) {
-	let n = A(t.url, e) ?? A(t.file, e) ?? A(t.base64 && "base64://" + t.base64, e), r = t.file_id ?? t.id ?? t.file, i = typeof r == "number" ? String(r) : typeof r == "string" && r.length <= 2048 && !/^(?:\/|[a-z]+:)|[\\\x00-\x1f\x7f]|\.\./i.test(r) ? r : void 0, a = Number(t.file_size ?? t.size), o = k(t.name ?? t.file_name) ?? (e === "file" ? k(t.file) : void 0);
+function M(e, t) {
+	let n = j(t.url, e) ?? j(t.file, e) ?? j(t.base64 && "base64://" + t.base64, e), r = t.file_id ?? t.id ?? t.file, i = typeof r == "number" ? String(r) : typeof r == "string" && r.length <= 2048 && !/^(?:\/|[a-z]+:)|[\\\x00-\x1f\x7f]|\.\./i.test(r) ? r : void 0, a = Number(t.file_size ?? t.size), o = A(t.name ?? t.file_name) ?? (e === "file" ? A(t.file) : void 0);
 	return !n && !i ? u.text(o ? "[文件 " + o + "]" : "[媒体不可用]") : {
 		type: e,
 		options: e === "image" && t.type === "flash" ? { flash: "1" } : e === "audio" && String(t.magic) === "1" ? { magic: "1" } : void 0,
@@ -440,13 +446,13 @@ function j(e, t) {
 		size: Number.isSafeInteger(a) && a >= 0 ? a : void 0
 	};
 }
-function M(e, t, n) {
+function N(e, t, n) {
 	if (C(e?.self_id) !== t) return;
 	let r = e.post_type === "notice" && ["group_upload", "offline_file"].includes(e.notice_type);
 	if (!r && e.post_type !== "message") return;
 	let i = r ? e.notice_type === "group_upload" ? "group" : "private" : e.message_type;
 	if (i !== "group" && i !== "private") return;
-	let o = C(e.user_id), s = i === "group" ? C(e.group_id) : o, c = C(e.message_id, !0) ?? (r && e.file?.id ? "file:" + k(String(e.file.id), 180) : void 0);
+	let o = C(e.user_id), s = i === "group" ? C(e.group_id) : o, c = C(e.message_id, !0) ?? (r && e.file?.id ? "file:" + A(String(e.file.id), 180) : void 0);
 	if (!c || !o || t === o || !s || !n(i, s)) return;
 	let l = r ? [{
 		type: "file",
@@ -457,27 +463,30 @@ function M(e, t, n) {
 	for (let e of d) {
 		let t = e?.data;
 		if (!t || typeof e.type != "string") continue;
-		let n = O.get(e.type);
-		if (n) p.push(j(n, t));
+		let n = k.get(e.type);
+		if (n) p.push(M(n, t));
 		else if (e.type === "text") typeof t.text == "string" && t.text && p.push(u.text(t.text));
 		else if (e.type === "reply") f = C(t.id, !0);
 		else if (e.type === "at") {
 			let e = t.qq === "all" ? "all" : C(t.qq);
-			p.push(e ? u.at(e, k(t.name)) : u.text("@用户"));
+			p.push(e ? u.at(e, A(t.name)) : u.text("@用户"));
+		} else if (e.type === "face" && [6, "6"].includes(t.faceType ?? t.face_type ?? t.raw?.faceType)) {
+			let e = t.id ?? t.faceId, n = typeof e == "string" ? O.test(e) : Number.isSafeInteger(e) && e >= 0;
+			p.push(n ? u.sticker(String(e), A(t.name ?? t.text)) : u.text("[贴纸]"));
 		} else if (e.type === "face") {
 			let e = C(t.id, !0), n = D.find((t) => t.id === e);
 			p.push(e ? u.face(e, n?.name, n?.emoji) : u.text("[表情]"));
 		} else p.push(b(e.type, t));
 	}
 	if (!p.length) return;
-	let m = k(e.sender?.card) || k(e.sender?.nickname);
+	let m = A(e.sender?.card) || A(e.sender?.nickname);
 	try {
 		return {
 			id: c,
 			author: o,
 			authorName: m,
 			channel: i + ":" + s,
-			channelName: i === "private" ? m : k(e.group_name),
+			channelName: i === "private" ? m : A(e.group_name),
 			...u.message(p),
 			quote: f,
 			raw: e
@@ -494,7 +503,7 @@ function M(e, t, n) {
 		};
 	}
 }
-function N(e, t) {
+function P(e, t) {
 	let n = /^(private|group):([1-9]\d*)$/.exec(e);
 	if (!n || !C(n[2])) throw Error("频道应为 private:QQ号 或 group:群号");
 	let r = n[1], i = n[2];
@@ -504,13 +513,13 @@ function N(e, t) {
 		target: Number(i)
 	};
 }
-function P(e) {
+function F(e) {
 	if (!e.src) throw Error("请提供可发送的媒体数据");
 	let t = s(e.src, e.type);
 	return t.startsWith("data:") ? "base64://" + t.slice(t.indexOf(",") + 1) : t;
 }
-function F(e, t) {
-	let { kind: n, target: r } = N(e.channel, t);
+function I(e, t) {
+	let { kind: n, target: r } = P(e.channel, t);
 	if (e.thread) throw Error("暂不支持话题");
 	let i = u.message(e.segments ?? [u.text(e.text)]).segments, a = { [n === "group" ? "group_id" : "user_id"]: r }, o = [];
 	if (i.some((e) => e.type === "custom" && e.kind.startsWith("onebot:node"))) {
@@ -524,7 +533,7 @@ function F(e, t) {
 			};
 			let i = r.content, a = i.trimStart().startsWith("[{") ? u.message(JSON.parse(i)).segments : [u.text(i)];
 			if (a.some((e) => e.type === "custom" || e.type === "file")) throw Error("节点内容不支持嵌套扩展或文件");
-			let o = F({
+			let o = I({
 				bot: e.bot,
 				channel: e.channel,
 				...u.message(a)
@@ -568,6 +577,16 @@ function F(e, t) {
 					data: { qq: t.id }
 				});
 				break;
+			case "sticker":
+				if (!O.test(t.id)) throw Error("无效的贴纸 ID");
+				o.push({
+					type: "face",
+					data: {
+						id: t.id,
+						faceType: 6
+					}
+				});
+				break;
 			case "face":
 				if (!/^\d{1,8}$/.test(t.id)) throw Error("表情 ID 必须是数字");
 				o.push({
@@ -588,7 +607,7 @@ function F(e, t) {
 					action: n === "group" ? "upload_group_file" : "upload_private_file",
 					params: {
 						...a,
-						file: P(t),
+						file: F(t),
 						name: e
 					}
 				};
@@ -596,7 +615,7 @@ function F(e, t) {
 			default: o.push({
 				type: t.type === "audio" ? "record" : t.type,
 				data: {
-					file: P(t),
+					file: F(t),
 					...t.type === "image" && t.options?.flash === "1" ? { type: "flash" } : {},
 					...t.type === "audio" && t.options?.magic === "1" ? { magic: "1" } : {},
 					...Object.fromEntries(Object.entries(t.options ?? {}).filter(([e, t]) => ["cache", "proxy"].includes(e) ? /^[01]$/.test(t) : e === "timeout" && /^\d{1,3}$/.test(t)))
@@ -612,7 +631,7 @@ function F(e, t) {
 		}
 	};
 }
-async function I(e, t, n) {
+async function L(e, t, n) {
 	if (e.src?.startsWith("data:")) return e.src;
 	if (e.ref && (e.type !== "video" || !e.src)) try {
 		let r = await t(e.type === "audio" ? "get_record" : e.type === "image" ? "get_image" : "get_file", e.type === "file" || e.type === "video" ? {
@@ -623,7 +642,7 @@ async function I(e, t, n) {
 			file_id: e.ref,
 			base64: !0,
 			...e.type === "audio" ? { out_format: "mp3" } : {}
-		}), i = A(r?.base64 && "base64://" + r.base64, e.type) ?? A(r?.url, e.type) ?? A(r?.file, e.type);
+		}), i = j(r?.base64 && "base64://" + r.base64, e.type) ?? j(r?.url, e.type) ?? j(r?.file, e.type);
 		if (i) return i;
 		if (n && typeof r?.file == "string") return await S(n, r.file, e.type);
 	} catch (t) {
@@ -632,11 +651,11 @@ async function I(e, t, n) {
 	if (e.src) return s(e.src, e.type);
 	throw Error("平台未提供可访问的媒体，可能已过期或仅返回本地路径");
 }
-function L(e) {
+function R(e) {
 	let t = e?.messages ?? e?.message;
 	if (!Array.isArray(t)) throw Error("平台未返回合并转发内容");
 	return t.slice(0, 100).map((e, t) => {
-		let n = e?.type === "node" ? e.data : e, r = M({
+		let n = e?.type === "node" ? e.data : e, r = N({
 			self_id: 1,
 			user_id: 2,
 			post_type: "message",
@@ -645,14 +664,14 @@ function L(e) {
 			message: n?.content ?? n?.message
 		}, "1", () => !0);
 		return {
-			author: k(n?.sender?.nickname) || k(n?.nickname) || String(n?.user_id ?? "未知"),
+			author: A(n?.sender?.nickname) || A(n?.nickname) || String(n?.user_id ?? "未知"),
 			text: r?.text || "[无法解析的消息]",
 			segments: r?.segments
 		};
 	});
 }
 // src/index.ts
-var R = { setup(e) {
+var z = { setup(e) {
 	let { bot: t, mode: n, url: r, token: i, account: a, port: o, friends: s, groups: c } = e.config, l = n === "反向 WebSocket";
 	if (!t || !/^[a-z][a-z0-9_-]{0,63}$/.test(t)) throw Error("无效的 Bot ID");
 	let u = "self:" + t, d = e.get(u) || a;
@@ -689,7 +708,7 @@ var R = { setup(e) {
 		});
 	}
 	let O = e.bot(t, async (e, { signal: t }) => {
-		let { action: n, params: r } = F(e, m), i = C((await E(n, r, t))?.message_id, !0);
+		let { action: n, params: r } = I(e, m), i = C((await E(n, r, t))?.message_id, !0);
 		if (i) return { id: i };
 	}, {
 		status: () => ({
@@ -709,6 +728,7 @@ var R = { setup(e) {
 				"file",
 				"video",
 				"face",
+				"sticker",
 				"at",
 				"custom"
 			],
@@ -719,11 +739,11 @@ var R = { setup(e) {
 			]
 		}),
 		async expand(e, t, n) {
-			if (N(t.channel, m), e.kind !== "onebot:forward" || !e.data.id) throw Error("无法展开此消息");
-			return L(await E("get_forward_msg", { id: e.data.id }, n));
+			if (P(t.channel, m), e.kind !== "onebot:forward" || !e.data.id) throw Error("无法展开此消息");
+			return R(await E("get_forward_msg", { id: e.data.id }, n));
 		},
 		async members(e, t) {
-			let { kind: n, target: r } = N(e.channel, m);
+			let { kind: n, target: r } = P(e.channel, m);
 			if (n !== "group") return [];
 			let i = await E("get_group_member_list", { group_id: r }, t);
 			if (!Array.isArray(i)) throw Error("无法获取群成员");
@@ -736,7 +756,7 @@ var R = { setup(e) {
 			});
 		},
 		async media(t, n, r) {
-			return N(n.channel, m), I(t, (e, t) => E(e, t, r), e.config.mediaRoot);
+			return P(n.channel, m), L(t, (e, t) => E(e, t, r), e.config.mediaRoot);
 		},
 		async contacts(e) {
 			let t = await Promise.all(["get_friend_list", "get_group_list"].map((t) => E(t, {}, e))), n = [];
@@ -778,22 +798,22 @@ var R = { setup(e) {
 					return;
 				}
 				d = i, e.set(u, i), _ = typeof r.nickname == "string" && r.nickname ? r.nickname.slice(0, 80) + " · " + i : i, g = !0, y = "已连接", S = 0;
-				for (let e of A) P(e);
+				for (let e of A) M(e);
 				A = [];
 			} catch {
 				k(t, "获取账号失败，请检查地址和鉴权"), t.close();
 			}
 		}
 	}
-	function P(t) {
-		let n = M(t, d, m);
+	function M(t) {
+		let n = N(t, d, m);
 		if (!n) return;
 		let r = n.channel + "/" + n.id;
 		x.has(r) || (x.add(r), x.size > 4096 && x.delete(x.values().next().value), O(n).catch(() => {
 			e.signal.aborted || console.warn("OneBot 消息处理失败");
 		}));
 	}
-	function R(t, n) {
+	function F(t, n) {
 		if (t !== h || e.signal.aborted || typeof n != "string" || n.length > 0xc00000) return;
 		let r;
 		try {
@@ -801,7 +821,7 @@ var R = { setup(e) {
 		} catch {
 			return;
 		}
-		if (r?.post_type === "message" || r?.post_type === "notice") g ? P(r) : A.length < 16 && n.length < 524288 && A.push(r);
+		if (r?.post_type === "message" || r?.post_type === "notice") g ? M(r) : A.length < 16 && n.length < 524288 && A.push(r);
 		else if (typeof r?.echo == "string" && !r.post_type) {
 			let e = r.status === "ok" && r.retcode === 0;
 			b.get(r.echo)?.(e ? void 0 : Error("OneBot 调用失败（" + (Number(r.retcode) || "未知错误") + "）"), r.data);
@@ -816,7 +836,7 @@ var R = { setup(e) {
 		}, 12e3);
 		t.onopen = () => {
 			clearTimeout(n), j(t);
-		}, t.onmessage = (e) => R(t, e.data), t.onerror = () => {
+		}, t.onmessage = (e) => F(t, e.data), t.onerror = () => {
 			clearTimeout(n), k(t, "连接失败，请检查地址和鉴权"), t.close();
 		}, t.onclose = () => {
 			clearTimeout(n), k(t);
@@ -844,7 +864,7 @@ var R = { setup(e) {
 					j(e, e.data.claimed);
 				},
 				message(e, t) {
-					R(e, t);
+					F(e, t);
 				},
 				close(e) {
 					k(e);
@@ -854,4 +874,4 @@ var R = { setup(e) {
 		e.dispose(() => t.stop(!0));
 	} else z();
 } };
-export { R as default };
+export { z as default };
