@@ -4,6 +4,8 @@
 
 ## 直接安装
 
+从 0.3.1 版起，插件使用 CommonJS 入口，请先将 Pi Bot 升级到 0.9.0 或更高版本。
+
 在 [Pi Bot](https://github.com/Jel1ySpot/pi-bot) 打开「插件 → 安装插件 → GitHub 安装」，粘贴下面的清单链接，预览后安装。配置连接参数并启用，再打开「消息中心」。
 
 ```text
@@ -50,7 +52,7 @@ await ctx.request("bot.send", {
 
 ## 消息段与可用范围
 
-使用 0.3.0 版前请先将 Pi Bot 升级到 0.8.0 或更高版本，以支持贴纸图片。入站接受消息段数组及 CQ 码字符串。`msg.segments` 保留顺序和类型，`msg.text` 提供可读摘要，原始事件在 `msg.raw`。出站普通文本按字面发送。按频道和消息 ID 对最近 4096 条去重，忽略机器人本人的消息。不回补平台历史。
+入站接受消息段数组及 CQ 码字符串。`msg.segments` 保留顺序和类型，`msg.text` 提供可读摘要，原始事件在 `msg.raw`。出站普通文本按字面发送。按频道和消息 ID 对最近 4096 条去重，忽略机器人本人的消息。不回补平台历史。
 
 ```ts
 import { h } from "./pi-bot/sdk"
@@ -95,4 +97,4 @@ bun test
 bun run build
 ```
 
-测试在本地模拟两个方向的 WebSocket 服务。正式构建生成 `dist/manifest.json`、`dist/plugin.js` 和 `dist/assets/`，将三者一起发布到 GitHub 可使用 Raw 清单安装。勿发布开发令牌或 OneBot 密钥。
+测试在本地模拟两个方向的 WebSocket 服务。正式构建生成 `dist/manifest.json`、`dist/plugin.cjs` 和 `dist/assets/`，将三者一起发布到 GitHub 可使用 Raw 清单安装。勿发布开发令牌或 OneBot 密钥。

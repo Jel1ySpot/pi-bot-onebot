@@ -1,9 +1,9 @@
 {
   "api": 1,
   "id": "pi-bot-onebot",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "name": "OneBot v11",
-  "description": "通过正向或反向 WebSocket 连接 QQ，收发图文、语音、视频、文件、表情与群聊 @。",
+  "description": "通过正向或反向 WebSocket 连接 QQ，收发图文、语音、视频、文件、表情与群聊 @。需要 Pi Bot v0.9.0 或更高版本。",
   "settings": {
     "bot": {
       "label": "Bot ID",
