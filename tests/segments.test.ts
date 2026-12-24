@@ -100,6 +100,54 @@ test("faceType 6 is a sticker in arrays and CQ, independent of ordinary face IDs
     outgoing({ ...bot, ...h.message([h.sticker("a,b")]) }, allow),
   ).toThrow("贴纸");
 });
+test("faceType 6 keeps image data, uses get_image and sends a single sticker", async () => {
+  const message = [
+    {
+      type: "face",
+      data: {
+        id: 14,
+        faceType: 6,
+        url: "https://example.org/14.gif",
+        file: "14.gif",
+        text: "[挥手]",
+      },
+    },
+    { type: "image", data: { faceType: "6", file: "base64://YWJj" } },
+    { type: "image", data: { file: "plain.gif" } },
+  ];
+  const parts = incoming({ ...msg, message }, "7", allow)!.segments!;
+  expect(parts[0]).toMatchObject({
+    type: "sticker",
+    id: "14",
+    name: "挥手",
+    src: "https://example.org/14.gif",
+    ref: "14.gif",
+  });
+  expect(parts[1]).toMatchObject({
+    type: "sticker",
+    src: "data:image/jpeg;base64,YWJj",
+  });
+  expect(parts[2]).toMatchObject({ type: "image", ref: "plain.gif" });
+  const part = parts[0]!;
+  if (part.type !== "sticker") throw Error();
+  const calls: string[] = [];
+  expect(
+    await resolveMedia(part, async (action) => {
+      calls.push(action);
+      return { base64: "YWJj" };
+    }),
+  ).toBe("data:image/jpeg;base64,YWJj");
+  expect(calls).toEqual(["get_image"]);
+  expect(
+    outgoing({ ...bot, ...h.message([h.sticker("14", "挥手", img)]) }, allow)
+      .params.message,
+  ).toEqual([
+    {
+      type: "image",
+      data: { id: "14", faceType: 6, file: "base64://YWJj", summary: "挥手" },
+    },
+  ]);
+});
 test("standalone audio, file, video and membership checks", () => {
   const audio = h.audio("data:audio/wav;base64,YWJj");
   expect(

@@ -139,6 +139,28 @@ function media(kind: MediaKind, data: any): Segment {
     size: Number.isSafeInteger(size) && size >= 0 ? size : undefined,
   };
 }
+function sticker(d: any): Segment {
+  const value = d.faceId ?? d.face_id ?? d.id ?? d.raw?.faceId;
+  const id =
+    (typeof value === "string" && stickerId.test(value)) ||
+    (Number.isSafeInteger(value) && value >= 0)
+      ? String(value)
+      : undefined;
+  const name =
+    clean(d.name ?? d.text ?? d.summary ?? d.raw?.faceText)?.replace(
+      /^\[(.*)\]$/,
+      "$1",
+    ) || undefined;
+  const picture = media("image", {
+    ...d,
+    // A face ID is not an image resource ID.
+    id: undefined,
+    url: d.url ?? d.image_url ?? d.imageUrl ?? d.picUrl ?? d.raw?.url,
+  });
+  if (picture.type === "image")
+    return { ...picture, type: "sticker", id, name: name ?? picture.name };
+  return id ? h.sticker(id, name) : h.text("[贴纸]");
+}
 export function incoming(
   event: any,
   self: string,
@@ -175,27 +197,18 @@ export function incoming(
     const d = s?.data;
     if (!d || typeof s.type !== "string") continue;
     const type = mediaKinds.get(s.type);
-    if (type) parts.push(media(type, d));
+    if (
+      (s.type === "face" || s.type === "image") &&
+      [6, "6"].includes(d.faceType ?? d.face_type ?? d.raw?.faceType)
+    )
+      parts.push(sticker(d));
+    else if (type) parts.push(media(type, d));
     else if (s.type === "text") {
       if (typeof d.text === "string" && d.text) parts.push(h.text(d.text));
     } else if (s.type === "reply") quote = numberId(d.id, true);
     else if (s.type === "at") {
       const who = d.qq === "all" ? "all" : numberId(d.qq);
       parts.push(who ? h.at(who, clean(d.name)) : h.text("@用户"));
-    } else if (
-      s.type === "face" &&
-      [6, "6"].includes(d.faceType ?? d.face_type ?? d.raw?.faceType)
-    ) {
-      const id = d.id ?? d.faceId;
-      const valid =
-        typeof id === "string"
-          ? stickerId.test(id)
-          : Number.isSafeInteger(id) && id >= 0;
-      parts.push(
-        valid
-          ? h.sticker(String(id), clean(d.name ?? d.text))
-          : h.text("[贴纸]"),
-      );
     } else if (s.type === "face") {
       const id = numberId(d.id, true);
       const face = faces.find((f) => f.id === id);
@@ -314,8 +327,20 @@ export function outgoing(
         message.push({ type: "at", data: { qq: part.id } });
         break;
       case "sticker":
-        if (!stickerId.test(part.id)) throw Error("无效的贴纸 ID");
-        message.push({ type: "face", data: { id: part.id, faceType: 6 } });
+        if (part.id && !stickerId.test(part.id)) throw Error("无效的贴纸 ID");
+        if (part.src) {
+          message.push({
+            type: "image",
+            data: {
+              faceType: 6,
+              file: resource(part),
+              ...(part.id ? { id: part.id } : {}),
+              ...(part.name ? { summary: part.name } : {}),
+            },
+          });
+        } else if (part.id && !part.ref) {
+          message.push({ type: "face", data: { id: part.id, faceType: 6 } });
+        } else throw Error("请提供贴纸图片或 ID");
         break;
       case "face":
         if (!/^\d{1,8}$/.test(part.id)) throw Error("表情 ID 必须是数字");
@@ -372,6 +397,8 @@ export async function resolveMedia(
   call: (action: string, params: object) => Promise<any>,
   mediaRoot?: string,
 ) {
+  if (part.type === "sticker")
+    return resolveMedia({ ...part, type: "image" }, call, mediaRoot);
   if (part.src?.startsWith("data:")) return part.src;
   if (part.ref && (part.type !== "video" || !part.src)) {
     try {

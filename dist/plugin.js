@@ -1,13 +1,13 @@
 import { open as e, realpath as t } from "node:fs/promises";
 import { isAbsolute as n, sep as r } from "node:path";
-var i = (e) => e.type === "image" || e.type === "audio" || e.type === "video" || e.type === "file";
+var i = (e) => e.type === "image" || e.type === "audio" || e.type === "video" || e.type === "file" || e.type === "sticker";
 function a(e) {
 	switch (e.type) {
 		case "custom": return "[" + (e.name || e.kind) + (e.data.title ? " · " + e.data.title.slice(0, 60) : "") + "]";
 		case "text": return e.text;
 		case "at": return "@" + (e.id === "all" ? "全体成员" : e.name || e.id);
 		case "face": return "[" + (e.name || "表情 " + e.id) + "]";
-		case "sticker": return "[贴纸 " + (e.name || e.id) + "]";
+		case "sticker": return e.name || e.id ? "[贴纸 " + (e.name || e.id) + "]" : "[贴纸]";
 		case "file": return "[文件" + (e.name ? " " + e.name : "") + "]";
 		case "audio": return "[语音]";
 		case "image": return "[图片]";
@@ -21,7 +21,7 @@ function o(e, t, n = !1) {
 	}
 }
 function s(e, t) {
-	if (typeof e != "string") throw Error("缺少媒体数据");
+	if (t === "sticker" && (t = "image"), typeof e != "string") throw Error("缺少媒体数据");
 	if (e.startsWith("https://") && e.length <= 8192) {
 		let t = new URL(e);
 		if (!t.username && !t.password && t.hostname) return t.href;
@@ -70,7 +70,7 @@ function l(e) {
 				expandable: e.expandable === !0
 			};
 		}
-		if (a === "at" || a === "face" || a === "sticker") {
+		if (a === "at" || a === "face") {
 			let t = o(e.id, 128, !0);
 			if (!t.trim()) throw Error("无效的消息段 ID");
 			return a === "face" ? {
@@ -85,18 +85,32 @@ function l(e) {
 			};
 		}
 		if (!i(e)) throw Error("未知的消息段类型");
-		let d = o(e.ref, 2048), f = e.src === void 0 ? void 0 : s(e.src, e.type);
-		if (!f && !d) throw Error("缺少媒体来源");
-		let p = e.size;
-		if (f?.startsWith("data:") && (p = (f.length - f.indexOf(",") - 1) * 3 / 4 - (f.endsWith("==") ? 2 : +!!f.endsWith("=")), t += p), p !== void 0 && (!Number.isSafeInteger(p) || p < 0)) throw Error("无效的文件大小");
+		let d = e.type === "sticker" ? o(e.id, 128) : void 0;
+		if (d && !d.trim()) throw Error("无效的消息段 ID");
+		let f = o(e.ref, 2048), p = e.src === void 0 ? void 0 : s(e.src, e.type);
+		if (e.type === "sticker" && d && !p && !f) return {
+			type: "sticker",
+			id: d,
+			name: l
+		};
+		if (!p && !f) throw Error("缺少媒体来源");
+		let m = e.size;
+		if (p?.startsWith("data:") && (m = (p.length - p.indexOf(",") - 1) * 3 / 4 - (p.endsWith("==") ? 2 : +!!p.endsWith("=")), t += m), m !== void 0 && (!Number.isSafeInteger(m) || m < 0)) throw Error("无效的文件大小");
 		if (++r > 12 || t > 8388608) throw Error("每条消息最多 12 个附件，内嵌数据合计不超过 8 MiB");
-		return {
-			type: e.type,
-			src: f,
-			ref: d,
+		let h = {
+			src: p,
+			ref: f,
 			name: l,
-			size: p,
+			size: m,
 			options: e.options ? u(e.options) : void 0
+		};
+		return e.type === "sticker" ? {
+			type: e.type,
+			id: d,
+			...h
+		} : {
+			type: e.type,
+			...h
 		};
 	});
 }
@@ -122,11 +136,20 @@ var u = {
 		name: t,
 		emoji: n
 	}),
-	sticker: (e, t) => ({
+	sticker: (e, t, n) => n === void 0 && e && /^(?:https:\/\/|data:)/.test(e) ? {
+		type: "sticker",
+		name: t,
+		src: e
+	} : n === void 0 ? {
 		type: "sticker",
 		id: e,
 		name: t
-	}),
+	} : {
+		type: "sticker",
+		id: e,
+		name: t,
+		src: n
+	},
 	image: (e, t) => ({
 		type: "image",
 		src: e,
@@ -446,7 +469,20 @@ function M(e, t) {
 		size: Number.isSafeInteger(a) && a >= 0 ? a : void 0
 	};
 }
-function N(e, t, n) {
+function N(e) {
+	let t = e.faceId ?? e.face_id ?? e.id ?? e.raw?.faceId, n = typeof t == "string" && O.test(t) || Number.isSafeInteger(t) && t >= 0 ? String(t) : void 0, r = A(e.name ?? e.text ?? e.summary ?? e.raw?.faceText)?.replace(/^\[(.*)\]$/, "$1") || void 0, i = M("image", {
+		...e,
+		id: void 0,
+		url: e.url ?? e.image_url ?? e.imageUrl ?? e.picUrl ?? e.raw?.url
+	});
+	return i.type === "image" ? {
+		...i,
+		type: "sticker",
+		id: n,
+		name: r ?? i.name
+	} : n ? u.sticker(n, r) : u.text("[贴纸]");
+}
+function P(e, t, n) {
 	if (C(e?.self_id) !== t) return;
 	let r = e.post_type === "notice" && ["group_upload", "offline_file"].includes(e.notice_type);
 	if (!r && e.post_type !== "message") return;
@@ -464,15 +500,13 @@ function N(e, t, n) {
 		let t = e?.data;
 		if (!t || typeof e.type != "string") continue;
 		let n = k.get(e.type);
-		if (n) p.push(M(n, t));
+		if ((e.type === "face" || e.type === "image") && [6, "6"].includes(t.faceType ?? t.face_type ?? t.raw?.faceType)) p.push(N(t));
+		else if (n) p.push(M(n, t));
 		else if (e.type === "text") typeof t.text == "string" && t.text && p.push(u.text(t.text));
 		else if (e.type === "reply") f = C(t.id, !0);
 		else if (e.type === "at") {
 			let e = t.qq === "all" ? "all" : C(t.qq);
 			p.push(e ? u.at(e, A(t.name)) : u.text("@用户"));
-		} else if (e.type === "face" && [6, "6"].includes(t.faceType ?? t.face_type ?? t.raw?.faceType)) {
-			let e = t.id ?? t.faceId, n = typeof e == "string" ? O.test(e) : Number.isSafeInteger(e) && e >= 0;
-			p.push(n ? u.sticker(String(e), A(t.name ?? t.text)) : u.text("[贴纸]"));
 		} else if (e.type === "face") {
 			let e = C(t.id, !0), n = D.find((t) => t.id === e);
 			p.push(e ? u.face(e, n?.name, n?.emoji) : u.text("[表情]"));
@@ -503,7 +537,7 @@ function N(e, t, n) {
 		};
 	}
 }
-function P(e, t) {
+function F(e, t) {
 	let n = /^(private|group):([1-9]\d*)$/.exec(e);
 	if (!n || !C(n[2])) throw Error("频道应为 private:QQ号 或 group:群号");
 	let r = n[1], i = n[2];
@@ -513,13 +547,13 @@ function P(e, t) {
 		target: Number(i)
 	};
 }
-function F(e) {
+function I(e) {
 	if (!e.src) throw Error("请提供可发送的媒体数据");
 	let t = s(e.src, e.type);
 	return t.startsWith("data:") ? "base64://" + t.slice(t.indexOf(",") + 1) : t;
 }
-function I(e, t) {
-	let { kind: n, target: r } = P(e.channel, t);
+function L(e, t) {
+	let { kind: n, target: r } = F(e.channel, t);
 	if (e.thread) throw Error("暂不支持话题");
 	let i = u.message(e.segments ?? [u.text(e.text)]).segments, a = { [n === "group" ? "group_id" : "user_id"]: r }, o = [];
 	if (i.some((e) => e.type === "custom" && e.kind.startsWith("onebot:node"))) {
@@ -533,7 +567,7 @@ function I(e, t) {
 			};
 			let i = r.content, a = i.trimStart().startsWith("[{") ? u.message(JSON.parse(i)).segments : [u.text(i)];
 			if (a.some((e) => e.type === "custom" || e.type === "file")) throw Error("节点内容不支持嵌套扩展或文件");
-			let o = I({
+			let o = L({
 				bot: e.bot,
 				channel: e.channel,
 				...u.message(a)
@@ -578,14 +612,24 @@ function I(e, t) {
 				});
 				break;
 			case "sticker":
-				if (!O.test(t.id)) throw Error("无效的贴纸 ID");
-				o.push({
+				if (t.id && !O.test(t.id)) throw Error("无效的贴纸 ID");
+				if (t.src) o.push({
+					type: "image",
+					data: {
+						faceType: 6,
+						file: I(t),
+						...t.id ? { id: t.id } : {},
+						...t.name ? { summary: t.name } : {}
+					}
+				});
+				else if (t.id && !t.ref) o.push({
 					type: "face",
 					data: {
 						id: t.id,
 						faceType: 6
 					}
 				});
+				else throw Error("请提供贴纸图片或 ID");
 				break;
 			case "face":
 				if (!/^\d{1,8}$/.test(t.id)) throw Error("表情 ID 必须是数字");
@@ -607,7 +651,7 @@ function I(e, t) {
 					action: n === "group" ? "upload_group_file" : "upload_private_file",
 					params: {
 						...a,
-						file: F(t),
+						file: I(t),
 						name: e
 					}
 				};
@@ -615,7 +659,7 @@ function I(e, t) {
 			default: o.push({
 				type: t.type === "audio" ? "record" : t.type,
 				data: {
-					file: F(t),
+					file: I(t),
 					...t.type === "image" && t.options?.flash === "1" ? { type: "flash" } : {},
 					...t.type === "audio" && t.options?.magic === "1" ? { magic: "1" } : {},
 					...Object.fromEntries(Object.entries(t.options ?? {}).filter(([e, t]) => ["cache", "proxy"].includes(e) ? /^[01]$/.test(t) : e === "timeout" && /^\d{1,3}$/.test(t)))
@@ -631,7 +675,11 @@ function I(e, t) {
 		}
 	};
 }
-async function L(e, t, n) {
+async function R(e, t, n) {
+	if (e.type === "sticker") return R({
+		...e,
+		type: "image"
+	}, t, n);
 	if (e.src?.startsWith("data:")) return e.src;
 	if (e.ref && (e.type !== "video" || !e.src)) try {
 		let r = await t(e.type === "audio" ? "get_record" : e.type === "image" ? "get_image" : "get_file", e.type === "file" || e.type === "video" ? {
@@ -651,11 +699,11 @@ async function L(e, t, n) {
 	if (e.src) return s(e.src, e.type);
 	throw Error("平台未提供可访问的媒体，可能已过期或仅返回本地路径");
 }
-function R(e) {
+function z(e) {
 	let t = e?.messages ?? e?.message;
 	if (!Array.isArray(t)) throw Error("平台未返回合并转发内容");
 	return t.slice(0, 100).map((e, t) => {
-		let n = e?.type === "node" ? e.data : e, r = N({
+		let n = e?.type === "node" ? e.data : e, r = P({
 			self_id: 1,
 			user_id: 2,
 			post_type: "message",
@@ -671,7 +719,7 @@ function R(e) {
 	});
 }
 // src/index.ts
-var z = { setup(e) {
+var B = { setup(e) {
 	let { bot: t, mode: n, url: r, token: i, account: a, port: o, friends: s, groups: c } = e.config, l = n === "反向 WebSocket";
 	if (!t || !/^[a-z][a-z0-9_-]{0,63}$/.test(t)) throw Error("无效的 Bot ID");
 	let u = "self:" + t, d = e.get(u) || a;
@@ -708,7 +756,7 @@ var z = { setup(e) {
 		});
 	}
 	let O = e.bot(t, async (e, { signal: t }) => {
-		let { action: n, params: r } = I(e, m), i = C((await E(n, r, t))?.message_id, !0);
+		let { action: n, params: r } = L(e, m), i = C((await E(n, r, t))?.message_id, !0);
 		if (i) return { id: i };
 	}, {
 		status: () => ({
@@ -739,11 +787,11 @@ var z = { setup(e) {
 			]
 		}),
 		async expand(e, t, n) {
-			if (P(t.channel, m), e.kind !== "onebot:forward" || !e.data.id) throw Error("无法展开此消息");
-			return R(await E("get_forward_msg", { id: e.data.id }, n));
+			if (F(t.channel, m), e.kind !== "onebot:forward" || !e.data.id) throw Error("无法展开此消息");
+			return z(await E("get_forward_msg", { id: e.data.id }, n));
 		},
 		async members(e, t) {
-			let { kind: n, target: r } = P(e.channel, m);
+			let { kind: n, target: r } = F(e.channel, m);
 			if (n !== "group") return [];
 			let i = await E("get_group_member_list", { group_id: r }, t);
 			if (!Array.isArray(i)) throw Error("无法获取群成员");
@@ -756,7 +804,7 @@ var z = { setup(e) {
 			});
 		},
 		async media(t, n, r) {
-			return P(n.channel, m), L(t, (e, t) => E(e, t, r), e.config.mediaRoot);
+			return F(n.channel, m), R(t, (e, t) => E(e, t, r), e.config.mediaRoot);
 		},
 		async contacts(e) {
 			let t = await Promise.all(["get_friend_list", "get_group_list"].map((t) => E(t, {}, e))), n = [];
@@ -781,7 +829,7 @@ var z = { setup(e) {
 		if (h === t) {
 			h = void 0, g = !1;
 			for (let e of b.values()) e(Error("OneBot 连接已断开"));
-			y = n ?? (l ? "等待反向连接" : "已断开，正在重连"), !l && !e.signal.aborted && (T = setTimeout(z, Math.min(3e4, 1e3 * 2 ** Math.min(5, S++))));
+			y = n ?? (l ? "等待反向连接" : "已断开，正在重连"), !l && !e.signal.aborted && (T = setTimeout(I, Math.min(3e4, 1e3 * 2 ** Math.min(5, S++))));
 		}
 	}
 	let A = [];
@@ -806,14 +854,14 @@ var z = { setup(e) {
 		}
 	}
 	function M(t) {
-		let n = N(t, d, m);
+		let n = P(t, d, m);
 		if (!n) return;
 		let r = n.channel + "/" + n.id;
 		x.has(r) || (x.add(r), x.size > 4096 && x.delete(x.values().next().value), O(n).catch(() => {
 			e.signal.aborted || console.warn("OneBot 消息处理失败");
 		}));
 	}
-	function F(t, n) {
+	function N(t, n) {
 		if (t !== h || e.signal.aborted || typeof n != "string" || n.length > 0xc00000) return;
 		let r;
 		try {
@@ -827,7 +875,7 @@ var z = { setup(e) {
 			b.get(r.echo)?.(e ? void 0 : Error("OneBot 调用失败（" + (Number(r.retcode) || "未知错误") + "）"), r.data);
 		}
 	}
-	function z() {
+	function I() {
 		if (e.signal.aborted || h) return;
 		let t = new WebSocket(r, { headers: i ? { Authorization: "Bearer " + i } : {} });
 		h = t;
@@ -836,7 +884,7 @@ var z = { setup(e) {
 		}, 12e3);
 		t.onopen = () => {
 			clearTimeout(n), j(t);
-		}, t.onmessage = (e) => F(t, e.data), t.onerror = () => {
+		}, t.onmessage = (e) => N(t, e.data), t.onerror = () => {
 			clearTimeout(n), k(t, "连接失败，请检查地址和鉴权"), t.close();
 		}, t.onclose = () => {
 			clearTimeout(n), k(t);
@@ -864,7 +912,7 @@ var z = { setup(e) {
 					j(e, e.data.claimed);
 				},
 				message(e, t) {
-					F(e, t);
+					N(e, t);
 				},
 				close(e) {
 					k(e);
@@ -872,6 +920,6 @@ var z = { setup(e) {
 			}
 		});
 		e.dispose(() => t.stop(!0));
-	} else z();
+	} else I();
 } };
-export { z as default };
+export { B as default };
