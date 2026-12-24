@@ -50,7 +50,7 @@ await ctx.request("bot.send", {
 
 ## 消息段与可用范围
 
-0.2.0 配合包含 `src/segments.ts` 的新版 Pi Bot 使用。入站接受消息段数组及 CQ 码字符串。`msg.segments` 保留顺序和类型，`msg.text` 提供可读摘要，原始事件在 `msg.raw`。出站普通文本按字面发送。按频道和消息 ID 对最近 4096 条去重，忽略机器人本人的消息。不回补平台历史。
+使用 0.3.0 版前请先将 Pi Bot 升级到 0.8.0 或更高版本，以支持贴纸图片。入站接受消息段数组及 CQ 码字符串。`msg.segments` 保留顺序和类型，`msg.text` 提供可读摘要，原始事件在 `msg.raw`。出站普通文本按字面发送。按频道和消息 ID 对最近 4096 条去重，忽略机器人本人的消息。不回补平台历史。
 
 ```ts
 import { h } from "./pi-bot/sdk"
