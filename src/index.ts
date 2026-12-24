@@ -10,7 +10,7 @@ import {
   type Permit,
 } from "./protocol";
 type Socket = { send(data: string): unknown; close(): void };
-type Pending = (err?: Error, data?: any) => void;
+type Pending = (err?: Error, data?: any, failure?: string) => void;
 
 export default {
   setup(ctx) {
@@ -55,31 +55,42 @@ export default {
     ): Promise<any> {
       signal.throwIfAborted();
       const ws = socket;
-      if (!ws || (!online && action !== "get_login_info"))
+      if (!ws || (!online && action !== "get_login_info")) {
+        ctx.log?.warn(`OneBot 未连接，无法调用 ${action}`);
         throw Error("OneBot 未连接");
-      if (pending.size >= 128) throw Error("OneBot 请求过多");
+      }
+      if (pending.size >= 128) {
+        ctx.log?.warn("OneBot 待处理请求已达上限");
+        throw Error("OneBot 请求过多");
+      }
       return new Promise((resolve, reject) => {
         const echo = crypto.randomUUID();
         const timer = setTimeout(
-          () => finish(Error("OneBot " + action + " 超时")),
+          () => finish(Error("OneBot " + action + " 超时"), undefined, "超时"),
           10000,
         );
         function abort() {
           finish(signal.reason ?? Error("操作已取消"));
         }
-        function finish(err?: Error, data?: any) {
+        function finish(err?: Error, data?: any, failure?: string) {
           clearTimeout(timer);
           signal.removeEventListener("abort", abort);
           pending.delete(echo);
-          if (err) reject(err);
-          else resolve(data);
+          if (err) {
+            if (failure && !signal.aborted && !ctx.signal.aborted)
+              ctx.log?.warn(`OneBot 调用 ${action} ${failure}`);
+            reject(err);
+          } else {
+            ctx.log?.debug(`OneBot 调用 ${action} 成功`);
+            resolve(data);
+          }
         }
         pending.set(echo, finish);
         signal.addEventListener("abort", abort, { once: true });
         try {
           ws.send(JSON.stringify({ action, params, echo }));
         } catch {
-          finish(Error("OneBot 发送失败"));
+          finish(Error("OneBot 发送失败"), undefined, "发送失败");
         }
       });
     }
@@ -183,11 +194,14 @@ export default {
       online = false;
       for (const finish of pending.values()) finish(Error("OneBot 连接已断开"));
       detail = reason ?? (reverse ? "等待反向连接" : "已断开，正在重连");
-      if (!reverse && !ctx.signal.aborted) {
-        retry = setTimeout(
-          connect,
-          Math.min(30000, 1000 * 2 ** Math.min(5, failures++)),
-        );
+      if (ctx.signal.aborted) return;
+      const cause = reason ?? "OneBot 连接已断开";
+      if (reverse) {
+        ctx.log?.warn(cause + "，等待反向连接");
+      } else {
+        const delay = Math.min(30000, 1000 * 2 ** Math.min(5, failures++));
+        ctx.log?.warn(`${cause}，${delay / 1000} 秒后重连`);
+        retry = setTimeout(connect, delay);
       }
     }
     let backlog: any[] = [];
@@ -198,6 +212,7 @@ export default {
       }
       socket = ws;
       detail = "正在确认账号";
+      ctx.log?.debug("WebSocket 已连接，正在核对账号");
       backlog = [];
       try {
         const data = await call("get_login_info", {}, ctx.signal);
@@ -220,6 +235,9 @@ export default {
             : self;
         online = true;
         detail = "已连接";
+        ctx.log?.info(
+          reverse ? "OneBot 反向连接已就绪" : "OneBot 正向连接已就绪",
+        );
         failures = 0;
         for (const item of backlog) deliver(item);
         backlog = [];
@@ -235,8 +253,11 @@ export default {
       if (seen.has(key)) return;
       seen.add(key);
       if (seen.size > 4096) seen.delete(seen.values().next().value!);
+      ctx.log?.debug("OneBot 入站消息已通过过滤和去重");
       void receive(msg).catch(() => {
-        if (!ctx.signal.aborted) console.warn("OneBot 消息处理失败");
+        if (ctx.signal.aborted) return;
+        if (ctx.log) ctx.log.error("OneBot 入站消息处理失败");
+        else console.warn("OneBot 消息处理失败");
       });
     }
     function frame(ws: Socket, raw: unknown) {
@@ -251,6 +272,7 @@ export default {
       try {
         data = JSON.parse(raw);
       } catch {
+        ctx.log?.debug("已忽略无效的 OneBot JSON 帧");
         return;
       }
       if (data?.post_type === "message" || data?.post_type === "notice") {
@@ -267,11 +289,15 @@ export default {
                   "）",
               ),
           data.data,
+          Number.isSafeInteger(data.retcode)
+            ? `失败，返回码 ${data.retcode}`
+            : "失败",
         );
       }
     }
     function connect() {
       if (ctx.signal.aborted || socket) return;
+      ctx.log?.debug("正在建立 OneBot 正向连接");
       const BunSocket = WebSocket as typeof WebSocket & {
         new (url: string, options: Bun.WebSocketOptions): WebSocket;
       };
@@ -280,7 +306,7 @@ export default {
       });
       socket = ws;
       const timeout = setTimeout(() => {
-        disconnected(ws);
+        disconnected(ws, "OneBot 连接超时");
         ws.close();
       }, 12000);
       ws.onopen = () => {
@@ -320,8 +346,10 @@ export default {
             req.headers.get("authorization") !== "Bearer " + token ||
             (role && role.toLowerCase() !== "universal") ||
             (claimed && (!numberId(claimed) || (bound && claimed !== bound)))
-          )
+          ) {
+            ctx.log?.debug("OneBot 反向连接未通过请求校验");
             return new Response(null, { status: 403 });
+          }
           if (socket) return new Response(null, { status: 409 });
           if (!server.upgrade(req, { data: { claimed: claimed ?? undefined } }))
             return new Response(null, { status: 400 });
@@ -341,6 +369,7 @@ export default {
         },
       });
       ctx.dispose(() => server.stop(true));
+      ctx.log?.info("OneBot 已开始监听，等待反向连接");
     } else connect();
   },
 } satisfies Plugin;

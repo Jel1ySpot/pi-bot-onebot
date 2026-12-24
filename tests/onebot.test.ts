@@ -63,7 +63,16 @@ function setup(config: Record<string, string>) {
     clean: (() => Maybe<void>)[] = [],
     received: Incoming[] = [];
   let send!: BotSender, options!: BotOptions;
+  const logs: string[] = [];
+  const record = (level: string) => (message: string) =>
+    logs.push(level + " " + message);
   const ctx = {
+    log: {
+      info: record("info"),
+      debug: record("debug"),
+      warn: record("warn"),
+      error: record("error"),
+    },
     get: () => undefined,
     set: () => {},
     config: { bot: "qq", token: "test-local", groups: "90", ...config },
@@ -82,6 +91,7 @@ function setup(config: Record<string, string>) {
   adapter.setup(ctx);
   return {
     options,
+    logs,
     received,
     send: (text: string, signal = stop.signal) =>
       send(
@@ -159,6 +169,9 @@ test("forward WS auth, dedupe, contacts, ACK, failure, cancellation, reconnect a
     const hanging = Promise.resolve(bot.send("hang", cancel.signal));
     cancel.abort(Error("cancel"));
     await expect(hanging).rejects.toThrow("cancel");
+    expect(bot.logs.filter((s) => s.startsWith("warn"))).toEqual([
+      "warn OneBot 调用 send_group_msg 失败，返回码 100",
+    ]);
     peer!.close();
     await wait(() => opens === 2 && !!bot.options.status!().online);
     expect(bot.received).toHaveLength(1);
@@ -167,6 +180,13 @@ test("forward WS auth, dedupe, contacts, ACK, failure, cancellation, reconnect a
     await server.stop(true);
   }
   expect(bot.options.status!().online).toBe(false);
+  expect(bot.logs.filter((s) => s.includes("入站消息"))).toHaveLength(1);
+  expect(bot.logs.filter((s) => s.includes("秒后重连"))).toHaveLength(1);
+  expect(bot.logs.filter((s) => s.includes("正向连接已就绪"))).toHaveLength(2);
+  expect(bot.logs).toContain("debug OneBot 调用 send_group_msg 成功");
+  expect(bot.logs.join(" ")).not.toMatch(
+    /你好|小雨|test-local|127\.0\.0\.1|cancel|hang|group:90/,
+  );
 }, 10000);
 const Socket = WebSocket as typeof WebSocket & {
   new (url: string, options: Bun.WebSocketOptions): WebSocket;
@@ -201,6 +221,12 @@ test("reverse universal WS rejects a bad token, accepts events, closes on unload
   } finally {
     await bot.close();
   }
+  expect(bot.logs).toContain("debug OneBot 反向连接未通过请求校验");
+  expect(bot.logs).toContain("info OneBot 反向连接已就绪");
+  expect(bot.logs.join(" ")).not.toMatch(
+    /wrong|test-local|你好|小雨|127\.0\.0\.1/,
+  );
+  expect(bot.logs.some((s) => s.startsWith("warn"))).toBe(false);
   const next = setup({ mode: "反向 WebSocket", port });
   await next.close();
 }, 12000);
